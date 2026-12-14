@@ -1,0 +1,15 @@
+# Node / gateway
+node_modules/
+gateway/node_modules/
+gateway/.cache/
+gateway/.vercel/
+gateway/.env*
+*.log
+
+# Roblox / builds
+TinyBrowser.rbxlx
+TinyBrowser.rbxlx.lock
+TinyBrowser.local.rbxlx
+
+# Secret config (URL + token do gateway)
+src/GatewayConfig.luau

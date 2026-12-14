@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "functions": {
+    "server.ts": {
+      "maxDuration": 60,
+      "memory": 1024,
+      "includeFiles": "assets/**"
+    }
+  }
+}

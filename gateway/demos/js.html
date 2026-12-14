@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Laboratório TinyJS — TinyBrowser</title>
+<style>
+body { background-color: #0b1220; color: #e2e8f0; font-size: 16px; }
+.hero { background-color: #111c34; padding: 22px 26px; }
+.brand { color: #f472b6; font-size: 12px; font-weight: bold; }
+.hero h1 { color: #ffffff; font-size: 34px; }
+.hero p { color: #94a3b8; }
+.wrap { padding: 18px 26px; }
+.panel { background-color: #111c34; padding: 16px 18px; }
+.panel h2 { color: #7dd3fc; font-size: 22px; }
+.big { font-size: 46px; font-weight: bold; color: #34d399; text-align: center; }
+.caixa { background-color: #1e293b; color: #e2e8f0; padding: 18px; font-weight: bold; font-size: 20px; text-align: center; }
+.destaque { background-color: #fde68a; color: #7c2d12; font-weight: bold; }
+.muted { color: #94a3b8; font-size: 13px; }
+code { background-color: #1e293b; color: #f9a8d4; }
+a { color: #93c5fd; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="brand">TINYBROWSER RBX · TINYJS</div>
+  <h1>JavaScript rodando em Luau</h1>
+  <p>Um interpretador pequeno (lexer, parser e runtime) executa os scripts inline da página e mexe na mesma árvore DOM que o renderizador desenha.</p>
+</div>
+<div class="wrap">
+
+<div class="panel">
+  <h2>1. Contador</h2>
+  <p class="big" id="contador">0</p>
+  <button id="btnInc" type="button">+1</button>
+  <button id="btnDec" type="button">-1</button>
+  <button id="btnReset" type="button">Zerar</button>
+</div>
+
+<div class="panel">
+  <h2>2. Lista dinâmica</h2>
+  <p class="muted">Digite uma tarefa e clique em Adicionar. Os itens novos são criados com document.createElement("li") e appendChild.</p>
+  <input type="text" id="novoItem" placeholder="Nova tarefa...">
+  <button id="btnAdd" type="button">Adicionar</button>
+  <ul id="lista">
+    <li>Item inicial (HTML estático)</li>
+    <li>Outro item vindo do HTML</li>
+  </ul>
+</div>
+
+<div class="panel">
+  <h2>3. Classes e estilo ao vivo</h2>
+  <p>O botão alterna a classe <code>destaque</code> na caixa abaixo e muda a cor do título do contador via <code>style.color</code>.</p>
+  <div id="caixa" class="caixa">Caixa mágica</div>
+  <button id="btnToggle" type="button">Alternar destaque</button>
+  <button id="btnCor" type="button">Mudar cor do contador</button>
+</div>
+
+<div class="panel">
+  <h2>4. Espelho em tempo real</h2>
+  <p class="muted">O evento input do TextBox dispara a cada tecla; o TinyJS atualiza o texto abaixo e o renderizador preserva o foco.</p>
+  <input type="text" id="espelhoInput" placeholder="Digite aqui...">
+  <p id="espelhoVal" style="color: #7dd3fc; font-weight: bold;">Você digitou: (nada ainda)</p>
+</div>
+
+<p class="muted">Abra o Console na barra de status para ver os console.log. Próximo: <a href="tb://demo/media">Lab de Mídia</a> · <a href="tb://demo/forms">Lab de Forms</a> · <a href="tb://demo/css">Lab de CSS</a></p>
+</div>
+<script>
+var count = 0;
+var contador = document.getElementById("contador");
+var corIdx = 0;
+var cores = ["#34d399", "#60a5fa", "#f472b6", "#fbbf24", "#a78bfa"];
+
+function atualizarContador() {
+  contador.textContent = String(count);
+  console.log("contador =", count);
+}
+
+document.getElementById("btnInc").addEventListener("click", function() {
+  count = count + 1;
+  atualizarContador();
+});
+
+document.getElementById("btnDec").addEventListener("click", function() {
+  count = count - 1;
+  atualizarContador();
+});
+
+document.getElementById("btnReset").addEventListener("click", function() {
+  count = 0;
+  atualizarContador();
+});
+
+var lista = document.getElementById("lista");
+var novoItem = document.getElementById("novoItem");
+
+function adicionarItem() {
+  var texto = novoItem.value.trim();
+  if (texto === "") {
+    console.log("Nada para adicionar: campo vazio");
+    return;
+  }
+  var li = document.createElement("li");
+  li.textContent = texto;
+  lista.appendChild(li);
+  novoItem.value = "";
+  console.log("Item adicionado:", texto, "total =", lista.children.length + 2);
+}
+
+document.getElementById("btnAdd").addEventListener("click", adicionarItem);
+novoItem.addEventListener("keydown", function(e) {
+  if (e.key === "Enter") adicionarItem();
+});
+
+var caixa = document.getElementById("caixa");
+document.getElementById("btnToggle").addEventListener("click", function() {
+  var ativo = caixa.classList.toggle("destaque");
+  console.log("destaque ativo?", ativo);
+});
+
+document.getElementById("btnCor").addEventListener("click", function() {
+  corIdx = (corIdx + 1) % cores.length;
+  contador.style.color = cores[corIdx];
+  console.log("nova cor do contador:", cores[corIdx]);
+});
+
+var espelhoInput = document.getElementById("espelhoInput");
+var espelhoVal = document.getElementById("espelhoVal");
+espelhoInput.addEventListener("input", function() {
+  var v = espelhoInput.value;
+  espelhoVal.textContent = "Você digitou: " + (v === "" ? "(nada ainda)" : v);
+});
+
+console.log("TinyJS pronto! Scripts carregados:", 1);
+</script>
+</body>
+</html>

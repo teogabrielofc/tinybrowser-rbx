@@ -1,0 +1,28 @@
+{
+  "name": "tinybrowser-roblox-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/gateway.ts",
+    "dev": "bun --watch src/gateway.ts",
+    "test": "bun test",
+    "refresh": "bun run src/refresh-oisd.ts",
+    "copy-wasm": "bun tools/copy-wasm.mjs",
+    "fetch-oisd": "bun tools/fetch-oisd.mjs"
+  },
+  "dependencies": {
+    "@tinybrowser/wasm": "^0.0.24",
+    "css-select": "^7.0.0",
+    "domutils": "^4.1.2",
+    "htmlparser2": "^12.0.0",
+    "sharp": "^0.35.6"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.12"
+  }
+}

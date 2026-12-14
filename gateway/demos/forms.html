@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Laboratório de Formulários — TinyBrowser</title>
+<style>
+body { background-color: #f1f5f9; color: #0f172a; font-size: 16px; }
+.hero { background-color: #1e1b4b; padding: 24px 28px; }
+.brand { color: #c4b5fd; font-size: 12px; font-weight: bold; }
+.hero h1 { color: #ffffff; font-size: 34px; }
+.hero p { color: #c7d2fe; }
+.wrap { padding: 18px 28px; }
+.card { background-color: #ffffff; padding: 18px 20px; }
+.muted { color: #64748b; font-size: 14px; }
+h2 { color: #312e81; font-size: 23px; }
+a { color: #1d4ed8; }
+code { background-color: #e2e8f0; color: #0f172a; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="brand">TINYBROWSER RBX · FORMULÁRIOS</div>
+  <h1>Inputs, selects, checkboxes e envio de verdade</h1>
+  <p>Os controles são componentes nativos do Roblox, mas vivem na mesma árvore DOM que o TinyJS manipula.</p>
+</div>
+<div class="wrap">
+
+<div class="card">
+  <h2>Busca real na Wikipedia (GET)</h2>
+  <p class="muted">O formulário monta a URL com os campos e navega de verdade. O campo escondido <code>ns0=1</code> também entra na query.</p>
+  <form action="https://pt.wikipedia.org/w/index.php" method="get">
+    <input type="search" name="search" id="wikiQ" placeholder="Ex.: Roblox, Linux, HTML">
+    <input type="hidden" name="ns0" value="1">
+    <button type="submit">Buscar na Wikipedia</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Busca pelo gateway</h2>
+  <p class="muted">Action <code>tb://search</code>: o cliente chama a busca do TinyBrowser (DuckDuckGo Lite + fallback Wikipedia) e renderiza os resultados como página.</p>
+  <form action="tb://search" method="get">
+    <input type="search" name="q" placeholder="Buscar na web...">
+    <button type="submit">Buscar</button>
+  </form>
+</div>
+
+<div class="card" id="perfil">
+  <h2>Perfil montado com TinyJS</h2>
+  <p class="muted">Preencha os controles e clique em Gerar resumo. O script lê value e checked direto do DOM.</p>
+  <input type="text" id="nome" name="nome" placeholder="Seu nome">
+  <textarea id="bio" name="bio" rows="3" placeholder="Uma bio curta..."></textarea>
+  <select id="linguagem" name="linguagem">
+    <option value="luau">Luau</option>
+    <option value="typescript">TypeScript</option>
+    <option value="rust">Rust</option>
+    <option value="python">Python</option>
+  </select>
+  <input type="checkbox" id="aceito" name="aceito" value="sim">
+  <label for="aceito">Aceito os termos do TinyBrowser</label>
+  <input type="radio" name="nivel" id="n1" value="iniciante" checked>
+  <label for="n1">Nível iniciante</label>
+  <input type="radio" name="nivel" id="n2" value="avancado">
+  <label for="n2">Nível avançado</label>
+  <button type="button" id="btnResumo">Gerar resumo</button>
+  <div id="resumo" class="card muted">Preencha os campos e clique em Gerar resumo.</div>
+</div>
+
+<p class="muted">Teste também: <a href="tb://demo/css">Lab de CSS</a> · <a href="tb://demo/js">Lab de TinyJS</a> · <a href="tb://demo/media">Lab de Mídia</a></p>
+</div>
+<script>
+function gerarResumo() {
+  var nome = document.getElementById("nome").value;
+  var bio = document.getElementById("bio").value;
+  var lang = document.getElementById("linguagem").value;
+  var aceito = document.getElementById("aceito").checked;
+  var nivel = document.getElementById("n2").checked ? "avancado" : "iniciante";
+  var resumo = "Nome: " + (nome || "(vazio)") + " | Linguagem: " + lang + " | Nivel: " + nivel + " | Termos: " + (aceito ? "sim" : "nao") + " | Bio: " + (bio || "(vazia)");
+  document.getElementById("resumo").textContent = resumo;
+  console.log("Resumo gerado:", resumo);
+}
+var btn = document.getElementById("btnResumo");
+btn.addEventListener("click", gerarResumo);
+console.log("Lab de forms pronto");
+</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Laboratório de CSS — TinyBrowser</title>
+<style>
+body { background-color: #f3f1ea; color: #1f2937; font-family: Georgia, serif; font-size: 17px; }
+.hero { background-color: #111827; padding: 26px 30px; }
+.brand { color: #7dd3fc; font-size: 12px; font-weight: bold; font-family: Arial, sans-serif; }
+.hero h1 { color: #ffffff; font-size: 38px; }
+.hero p { color: #cbd5e1; font-size: 17px; }
+.section { padding: 20px 30px; }
+.card { background-color: #ffffff; padding: 18px 20px; }
+.accent { color: #4f46e5; font-weight: bold; }
+.warn { color: #b45309; font-weight: bold; }
+.small { font-size: 13px; color: #64748b; }
+blockquote { background-color: #eef2ff; color: #312e81; padding: 14px 20px; font-style: italic; }
+pre { background-color: #0f172a; color: #e2e8f0; font-size: 14px; }
+code { background-color: #e2e8f0; color: #0f172a; font-size: 14px; }
+table { background-color: #ffffff; }
+th { background-color: #e0e7ff; color: #1e1b4b; }
+td { padding: 6px; }
+a { color: #1d4ed8; }
+#destaque { background-color: #fef3c7; padding: 14px 18px; color: #78350f; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="brand">TINYBROWSER RBX · LABORATÓRIO</div>
+  <h1>HTML + CSS de verdade, dentro do Roblox</h1>
+  <p>O gateway resolve o CSS e o renderizador em Luau desenha cada bloco, palavra e cor na tela.</p>
+</div>
+<div class="section">
+
+<h2>Seletores e cascata</h2>
+<p>Este parágrafo usa a fonte serifada definida em <code>body</code>. <span class="accent">Esta parte é roxa e negrito</span> por causa da classe <code>.accent</code>. Já <span class="warn">este aviso é âmbar</span>, e <a href="tb://demo/js">este link leva ao laboratório de TinyJS</a>.</p>
+
+<div class="card" id="destaque">
+  <strong>#destaque</strong> é uma div com <em>id</em>, fundo amarelo e padding. O renderizador transforma containers com padding em cartões de verdade.
+</div>
+
+<h2>Listas, citações e código</h2>
+<ul>
+  <li>Tags de bloco: títulos, parágrafos, listas, tabelas e citações.</li>
+  <li>Estilos inline: <b>negrito</b>, <i>itálico</i>, <u>sublinhado</u>, <s>riscado</s> e <code>código</code>.</li>
+  <li>Cores em hexadecimal, rgb() e nomes como <span style="color: rgb(220, 38, 38); font-weight: bold">vermelho</span>.</li>
+</ul>
+
+<blockquote>“Qualquer tecnologia suficientemente avançada é indistinguível de um bug de layout.” — Lei de TinyBrowser</blockquote>
+
+<pre>function ola(nome) {
+  console.log("Olá, " + nome + "!");
+}
+ola("Roblox");</pre>
+
+<h2>Tabela estilizada</h2>
+<table>
+  <thead><tr><th>Recurso</th><th>Onde roda</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>HTML</td><td>Gateway + Luau</td><td>Funcionando</td></tr>
+    <tr><td>CSS (subset)</td><td>Gateway</td><td>Funcionando</td></tr>
+    <tr><td>TinyJS</td><td>Luau</td><td>Funcionando</td></tr>
+    <tr><td>Imagens</td><td>sharp + EditableImage</td><td>Funcionando</td></tr>
+  </tbody>
+</table>
+
+<p class="small">Próximo passo: abra o <a href="tb://demo/js">Lab de JS</a>, o <a href="tb://demo/media">Lab de Mídia</a> ou o <a href="tb://demo/forms">Lab de Forms</a>.</p>
+</div>
+</body>
+</html>

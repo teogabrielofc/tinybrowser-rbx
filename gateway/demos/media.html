@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Laboratório de Mídia — TinyBrowser</title>
+<style>
+body { background-color: #0b1020; color: #e2e8f0; font-size: 16px; }
+.hero { background-color: #111c34; padding: 24px 28px; }
+.brand { color: #34d399; font-size: 12px; font-weight: bold; }
+.hero h1 { color: #ffffff; font-size: 36px; }
+.hero p { color: #94a3b8; }
+.wrap { padding: 18px 28px; }
+h2 { color: #7dd3fc; font-size: 24px; }
+code { background-color: #1e293b; color: #f9a8d4; }
+a { color: #93c5fd; }
+.muted { color: #94a3b8; font-size: 13px; }
+.card { background-color: #111c34; padding: 16px 18px; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="brand">TINYBROWSER RBX · MÍDIA</div>
+  <h1>Vídeo, som e imagens dentro do Roblox</h1>
+  <p>O HTML pede &lt;video&gt;, &lt;audio&gt; e &lt;img&gt;; o cliente TinyBrowser transforma cada um em componentes nativos do Roblox.</p>
+</div>
+<div class="wrap">
+
+<h2>Vídeo com VideoFrame</h2>
+<p>O elemento <code>&lt;video src="rbxassetid://5608384572"&gt;</code> vira um player com botão de play, barra de progresso e tempo. É um asset de vídeo público do Roblox (o mesmo usado na documentação oficial de VideoFrame).</p>
+<video title="Clipe de exemplo (10 segundos)" src="rbxassetid://5608384572"></video>
+
+<h2>Som com Sound</h2>
+<p>Elementos <code>&lt;audio&gt;</code> viram players com play/pause, barras animadas, tempo e volume. Estes são efeitos públicos do catálogo do Roblox:</p>
+<audio title="Switch Click" src="rbxassetid://4485382910"></audio>
+<audio title="Menu Select" src="rbxassetid://6116525919"></audio>
+<audio title="Elevator Bell" src="rbxassetid://217584806"></audio>
+<audio title="Coin Collect" src="rbxassetid://203620899"></audio>
+
+<h2>Imagem via gateway + EditableImage</h2>
+<p>A imagem abaixo é baixada pelo gateway, redimensionada e convertida para RGBA com sharp (libvips) e pintada pixel a pixel num <code>EditableImage</code> no cliente.</p>
+<img src="https://picsum.photos/seed/tinybrowser-rbx/720/400" alt="Foto aleatória do Picsum">
+
+<h2>Embed externo</h2>
+<p>Iframes do YouTube e Vimeo viram cartões com miniatura e link, porque o Roblox só toca vídeos enviados como assets.</p>
+<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="Vídeo incorporado do YouTube"></iframe>
+
+<p class="muted">Teste também: <a href="tb://demo/css">Lab de CSS</a> · <a href="tb://demo/js">Lab de TinyJS</a> · <a href="tb://demo/forms">Lab de Forms</a></p>
+</div>
+</body>
+</html>
