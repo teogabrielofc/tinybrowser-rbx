@@ -126,6 +126,57 @@ describe("extractPage", () => {
     expect(out.page.fs).toBe(16);
   });
 
+  test("MediaWiki article: strips Vector chrome, renders title, infobox columns and figures", () => {
+    const html = `<html><head><title>Artigo – Wikipédia</title></head><body>
+      <header class="vector-header-container"><nav><a href="/x">Menu principal</a><a href="/y">Navegação</a></nav></header>
+      <h1 id="firstHeading"><span>Parque Teste</span></h1>
+      <div id="bodyContent">
+        <div class="vector-body-before-content"><div class="mw-indicators">★</div><div id="siteSub">Origem: Wikipédia, a enciclopédia livre.</div></div>
+        <div id="mw-content-text"><div class="mw-content-ltr mw-parser-output">
+          <section class="mwAQ">
+            <table class="infobox"><tbody>
+              <tr><th class="infobox-above" style="background:#abdb75">Parque Teste</th></tr>
+              <tr><td class="infobox-image"><div><img src="/a.jpg" width="250" height="188"></div><div class="infobox-caption">Foto principal</div></td></tr>
+              <tr><th class="infobox-label">Tipo</th><td class="infobox-data">público</td></tr>
+            </tbody></table>
+            <p>Parque <a href="/wiki/Teste">Teste</a> é um parque urbano muito grande com bastante texto para ocupar o parágrafo inicial do artigo.</p>
+            <p>Segundo parágrafo do texto de introdução.</p>
+          </section>
+          <section class="mwOA">
+            <div class="mw-heading mw-heading2"><h2 id="História">História</h2></div>
+            <p>Conteúdo da seção de história do parque.</p>
+            <figure class="mw-default-size"><img src="/b.jpg" width="255" height="191"><figcaption>Legenda da foto</figcaption></figure>
+          </section>
+        </div></div>
+      </div>
+      <footer>Rodapé</footer>
+    </body></html>`;
+    const out = extractPage(html, "https://pt.wikipedia.org/wiki/Parque_Teste", { includeScripts: false });
+    const nodes: any[] = out.page.nodes;
+    expect(nodes[0].t).toBe("heading");
+    expect(nodes[0].runs[0].text).toBe("Parque Teste");
+    expect(nodes[0].style.borderBottom).toBe("#a2a9b1");
+    expect(out.page.linkColor).toBe("#3366cc");
+    const cols = nodes.find((n) => n.t === "columns");
+    expect(cols).toBeTruthy();
+    expect(cols.left.length).toBeGreaterThanOrEqual(2);
+    const ib = cols.right[0];
+    expect(ib.t).toBe("infobox");
+    expect(ib.images.length).toBe(1);
+    expect(ib.rows.length).toBe(1);
+    expect(ib.rows[0].label[0].text).toBe("Tipo");
+    const fig = nodes.find((n) => n.t === "figure");
+    expect(fig).toBeTruthy();
+    expect(fig.align).toBe("right");
+    expect(fig.caption.map((r: any) => r.text).join("")).toContain("Legenda");
+    const json = JSON.stringify(nodes);
+    expect(json).not.toContain("Menu principal");
+    expect(json).not.toContain("Rodapé");
+    const h2 = [...nodes, ...(cols.left || [])].find((n) => n.t === "heading" && n.level === 2);
+    expect(h2).toBeTruthy();
+    expect(h2.style.borderBottom).toBe("#a2a9b1");
+  });
+
   test("layout tables fall through to container flow (Hacker News style)", () => {
     const html = '<table id="main"><tr><td><table><tr><td bgcolor="#ff6600"><a href="/">HN</a></td></tr></table></td></tr><tr><td><table class="itemlist"><tr><td>1.</td><td><a href="/x">Story</a></td></tr></table></td></tr></table>';
     const out = extractPage(html, "https://news.ycombinator.com/", { includeScripts: false });

@@ -58,25 +58,35 @@ export async function fetchResource(rawUrl: string, deps: Deps, options: { maxBy
   const fetchImpl = deps.fetchImpl || fetch;
   const redirects: { from: string; to: string; status: number }[] = [];
   for (let hop = 0; hop <= 5; hop++) {
-    let res: Response;
-    try {
-      res = await fetchImpl(current, {
-        method: options.method || (options.body ? "POST" : "GET"),
-        body: options.body,
-        redirect: "manual",
-        headers: {
-          "user-agent": BROWSER_UA,
-          accept: options.accept || "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5",
-          "accept-language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-          ...(options.body ? { "content-type": "application/x-www-form-urlencoded" } : {}),
-          ...(options.headers || {}),
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (e: any) {
-      const name = e?.name || "";
-      if (name === "TimeoutError" || name === "AbortError") throw new HttpError("timeout", "Tempo esgotado ao buscar a pagina", { url: current });
-      throw new HttpError("fetch_failed", "Falha de rede: " + (e?.message || String(e)), { url: current });
+    const method = options.method || (options.body ? "POST" : "GET");
+    let res!: Response;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetchImpl(current, {
+          method,
+          body: options.body,
+          redirect: "manual",
+          headers: {
+            "user-agent": BROWSER_UA,
+            accept: options.accept || "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5",
+            "accept-language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+            ...(options.body ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+            ...(options.headers || {}),
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e: any) {
+        const name = e?.name || "";
+        if (name === "TimeoutError" || name === "AbortError") throw new HttpError("timeout", "Tempo esgotado ao buscar a pagina", { url: current });
+        throw new HttpError("fetch_failed", "Falha de rede: " + (e?.message || String(e)), { url: current });
+      }
+      // Wikimedia/Vercel sometimes answers 429 from a rate-limited egress IP; retry a couple times.
+      if (attempt < 2 && method === "GET" && (res.status === 429 || res.status === 503 || res.status === 502 || res.status === 504)) {
+        try { await res.body?.cancel(); } catch {}
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 600 : 1400));
+        continue;
+      }
+      break;
     }
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");

@@ -504,7 +504,8 @@ function Media.createImage(node, opts)
 	local phLabel = Theme.label({ Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0), TextSize = 13, TextColor3 = Color3.fromRGB(100, 116, 139), TextTruncate = Enum.TextTruncate.AtEnd, Text = phText }, "")
 	phLabel.Parent = ph
 
-	Media.loadImage(src, 360, function(entry)
+	local loadW = math.clamp(tonumber(node.w) or 360, 360, 720)
+	Media.loadImage(src, loadW, function(entry)
 		if not isAlive(wrapper) then return end
 		if entry.state == "ok" and entry.ei then
 			local ei = entry.ei

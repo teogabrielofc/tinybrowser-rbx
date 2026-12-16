@@ -1091,7 +1091,8 @@ return {
     	local phLabel = Theme.label({ Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0), TextSize = 13, TextColor3 = Color3.fromRGB(100, 116, 139), TextTruncate = Enum.TextTruncate.AtEnd, Text = phText }, "")
     	phLabel.Parent = ph
     
-    	Media.loadImage(src, 360, function(entry)
+    	local loadW = math.clamp(tonumber(node.w) or 360, 360, 720)
+    	Media.loadImage(src, loadW, function(entry)
     		if not isAlive(wrapper) then return end
     		if entry.state == "ok" and entry.ei then
     			local ei = entry.ei
@@ -1360,7 +1361,7 @@ return {
     function Renderer.newDom(tree)
     	local page = tree.page or {}
     	local meta = {
-    		page = { bg = page.bg or "#ffffff", fg = page.fg or "#1a1a1a", font = page.font or "sans", fs = page.fs or 16, align = page.align, pad = page.pad, maxWidth = page.maxWidth, center = page.center },
+    		page = { bg = page.bg or "#ffffff", fg = page.fg or "#1a1a1a", font = page.font or "sans", fs = page.fs or 16, align = page.align, pad = page.pad, maxWidth = page.maxWidth, center = page.center, linkColor = page.linkColor },
     		classStyles = page.classStyles or {},
     		url = tree.url or "", title = tree.title or "", byId = {},
     	}
@@ -1588,7 +1589,7 @@ return {
     		local fontKind = run.font or (isCode and "mono" or baseStyle.font or "sans")
     		local color
     		if run.c then color = Theme.hex(run.c, baseStyle.fg)
-    		elseif run.href then color = linkColorFor(rc.pageBg)
+    		elseif run.href then color = rc.linkColor or linkColorFor(rc.pageBg)
     		else color = baseStyle.fg end
     		return { px = fsPx, bold = bold, italic = italic, underline = underline, strike = strike, code = isCode, font = fontKind, color = color, href = run.href }
     	end
@@ -1869,6 +1870,7 @@ return {
     			wrapper.Size = UDim2.new(1, 0, 0, h + 8)
     			return wrapper
     		end
+    		local borderBottom = block and block.style and block.style.borderBottom
     		if ownBg then
     			wrapper.BackgroundColor3 = ownBg; wrapper.BackgroundTransparency = 0
     			Theme.corner(wrapper, 8); Theme.padding(wrapper, { 8, 12, 8, 12 })
@@ -1879,7 +1881,13 @@ return {
     		else
     			local _, h = renderInline(runs, wrapper, width, style, rc)
     			wrapper.AutomaticSize = Enum.AutomaticSize.None
-    			wrapper.Size = UDim2.new(1, 0, 0, h)
+    			if borderBottom then
+    				local rule = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, h + 3), BackgroundColor3 = Theme.hex(borderBottom, Theme.mix(style.fg, rc.pageBg, 0.7)), BorderSizePixel = 0 }, {})
+    				rule.Parent = wrapper
+    				wrapper.Size = UDim2.new(1, 0, 0, h + 8)
+    			else
+    				wrapper.Size = UDim2.new(1, 0, 0, h)
+    			end
     		end
     		return wrapper
     	end
@@ -1912,6 +1920,162 @@ return {
     		end
     		if idx == 0 then
     			wrapper:Destroy(); return nil
+    		end
+    		return wrapper
+    	end
+    
+    	if kind == "columns" then
+    		local wrapper = makeWrapper(order)
+    		wrapper.Parent = parent
+    		local gap = tonumber(block.gap) or 24
+    		local rightW = math.clamp(tonumber(block.rightWidth) or 300, 200, math.max(200, width - 200))
+    		if width < 520 then rightW = math.min(rightW, math.max(200, math.floor(width * 0.42))) end
+    		local leftW = math.max(140, width - rightW - gap)
+    		Theme.list(wrapper, { dir = Enum.FillDirection.Horizontal, padding = gap })
+    		wrapper.AutomaticSize = Enum.AutomaticSize.Y
+    		local left = Theme.new("Frame", { Size = UDim2.new(0, leftW, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 1 }, {})
+    		left.Parent = wrapper
+    		Theme.list(left, { dir = Enum.FillDirection.Vertical, padding = 10 })
+    		local right = Theme.new("Frame", { Size = UDim2.new(0, rightW, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 2 }, {})
+    		right.Parent = wrapper
+    		Theme.list(right, { dir = Enum.FillDirection.Vertical, padding = 10 })
+    		local meta = rc.domRoot._meta or { byId = {} }
+    		for i, raw in ipairs(block.left or {}) do
+    			local fake = inflateBlock(raw, nil, meta)
+    			if fake then renderBlock(fake, left, rc, style, leftW, i) end
+    		end
+    		for i, raw in ipairs(block.right or {}) do
+    			local fake = inflateBlock(raw, nil, meta)
+    			if fake then renderBlock(fake, right, rc, style, rightW, i) end
+    		end
+    		return wrapper
+    	end
+    
+    	if kind == "infobox" then
+    		local wrapper = makeWrapper(order)
+    		wrapper.Parent = parent
+    		local ib = block or {}
+    		local cardBg = Theme.hex(ib.bg or "#f8f9fa", Color3.fromRGB(248, 249, 250))
+    		local fg = Theme.hex(ib.fg or "#202122", Color3.fromRGB(32, 33, 34))
+    		local baseFs = math.clamp(math.floor((tonumber(ib.fs) or 13.5) * zoom + 0.5), 9, 20)
+    		local card = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = cardBg, BorderSizePixel = 0, Corner = 2 }, {})
+    		card.Parent = wrapper
+    		Theme.stroke(card, Color3.fromRGB(162, 169, 177), 1)
+    		Theme.list(card, { dir = Enum.FillDirection.Vertical, padding = 0 })
+    		local innerW = math.max(120, width - 14)
+    		if ib.title and #ib.title > 0 then
+    			local tBg = Theme.hex(ib.titleBg or "#eaecf0", Theme.mix(cardBg, fg, 0.08))
+    			local tFg = Theme.hex(ib.titleFg or "#202122", fg)
+    			local head = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = tBg, BorderSizePixel = 0, LayoutOrder = 1 }, {})
+    			head.Parent = card
+    			Theme.padding(head, { 6, 6, 6, 6 })
+    			local tStyle = { fg = tFg, fs = math.clamp(math.floor((tonumber(ib.titleFs) or 16) * zoom + 0.5), 11, 26), bold = true, italic = false, underline = false, strike = false, align = "center", font = "sans", tt = "" }
+    			local _, th = renderInline(ib.title, head, innerW, tStyle, rc)
+    			head.Size = UDim2.new(1, 0, 0, th + 12)
+    		end
+    		local imgs = ib.images or {}
+    		if #imgs > 0 then
+    			local imgWrap = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = Color3.fromRGB(0, 0, 0), BorderSizePixel = 0, LayoutOrder = 2 }, {})
+    			imgWrap.Parent = card
+    			Theme.padding(imgWrap, { 4, 4, 4, 4 })
+    			Theme.list(imgWrap, { dir = Enum.FillDirection.Vertical, padding = 4 })
+    			local iw = math.max(100, width - 12)
+    			local first = Media.createImage(imgs[1], { width = iw, pageBg = cardBg, onNavigate = rc.navigate })
+    			first.LayoutOrder = 1; first.Parent = imgWrap
+    			if #imgs >= 3 then
+    				local rowIdx = 1
+    				for rowStart = 2, #imgs, 2 do
+    					rowIdx += 1
+    					local rowImg = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = rowIdx }, {})
+    					rowImg.Parent = imgWrap
+    					Theme.list(rowImg, { dir = Enum.FillDirection.Horizontal, padding = 4 })
+    					local cellW = math.floor((iw - 4) / 2)
+    					local rowH = 0
+    					for k = 0, 1 do
+    						local node = imgs[rowStart + k]
+    						if node then
+    							local cell = Theme.new("Frame", { Size = UDim2.new(0, cellW, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = k + 1 }, {})
+    							cell.Parent = rowImg
+    							local cimg = Media.createImage(node, { width = cellW, pageBg = Color3.fromRGB(0, 0, 0), onNavigate = rc.navigate })
+    							cimg.Parent = cell
+    						end
+    					end
+    					rowImg.Size = UDim2.new(1, 0, 0, 0)
+    				end
+    			end
+    		end
+    		if ib.caption and #ib.caption > 0 then
+    			local cap = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 3 }, {})
+    			cap.Parent = card
+    			Theme.padding(cap, { 4, 8, 4, 8 })
+    			local cStyle = { fg = Theme.mix(fg, cardBg, 0.35), fs = math.clamp(math.floor(12 * zoom + 0.5), 9, 16), bold = false, italic = false, underline = false, strike = false, align = "center", font = "sans", tt = "" }
+    			local _, ch = renderInline(ib.caption, cap, math.max(80, width - 16), cStyle, rc)
+    			cap.Size = UDim2.new(1, 0, 0, ch + 8)
+    		end
+    		local rowStyleBase = { fg = fg, fs = baseFs, bold = false, italic = false, underline = false, strike = false, align = "left", font = "sans", tt = "" }
+    		for ri, row in ipairs(ib.rows or {}) do
+    			local rowF = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 10 + ri }, {})
+    			rowF.Parent = card
+    			if row.header then
+    				local hStyle = { fg = fg, fs = baseFs, bold = true, italic = false, underline = false, strike = false, align = "center", font = "sans", tt = "" }
+    				local _, hh = renderInline(row.value or {}, rowF, math.max(80, width - 12), hStyle, rc)
+    				local headerPad = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundTransparency = 1, BorderSizePixel = 0 }, {})
+    				-- rowF has no layout; renderInline wrap is child at (0,0), so add vertical padding via size
+    				rowF.Size = UDim2.new(1, 0, 0, hh + 6)
+    			else
+    				Theme.list(rowF, { dir = Enum.FillDirection.Horizontal, padding = 0 })
+    				local labelW = math.floor((width - 4) * 0.37)
+    				local labelF = Theme.new("Frame", { Size = UDim2.new(0, labelW, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 1 }, {})
+    				labelF.Parent = rowF
+    				Theme.padding(labelF, { 3, 4, 3, 4 })
+    				local lStyle = { fg = fg, fs = baseFs, bold = true, italic = false, underline = false, strike = false, align = "left", font = "sans", tt = "" }
+    				local _, lh = renderInline(row.label or {}, labelF, math.max(40, labelW - 8), lStyle, rc)
+    				labelF.Size = UDim2.new(0, labelW, 0, lh + 6)
+    				local valW = math.max(60, width - labelW)
+    				local valF = Theme.new("Frame", { Size = UDim2.new(0, valW, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 2 }, {})
+    				valF.Parent = rowF
+    				Theme.padding(valF, { 3, 4, 3, 4 })
+    				local _, vh = renderInline(row.value or {}, valF, math.max(40, valW - 8), rowStyleBase, rc)
+    				valF.Size = UDim2.new(0, valW, 0, vh + 6)
+    				rowF.Size = UDim2.new(1, 0, 0, math.max(lh, vh) + 6)
+    			end
+    		end
+    		return wrapper
+    	end
+    
+    	if kind == "figure" then
+    		local wrapper = makeWrapper(order)
+    		wrapper.Parent = parent
+    		local imgNode = block and block.image
+    		local caption = block and block.caption or {}
+    		local naturalW = (imgNode and tonumber(imgNode.w)) or 250
+    		local cardW = math.min(width, math.max(180, math.floor(naturalW)))
+    		local outer = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0 }, {})
+    		outer.Parent = wrapper
+    		Theme.list(outer, { dir = Enum.FillDirection.Horizontal, padding = 0 })
+    		local align = (block and block.align) or "right"
+    		local spacerW = 0
+    		if align == "right" then spacerW = math.max(0, width - cardW)
+    		elseif align == "center" then spacerW = math.max(0, math.floor((width - cardW) / 2)) end
+    		if spacerW > 0 then
+    			local sp = Theme.new("Frame", { Size = UDim2.new(0, spacerW, 0, 8), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 1 }, {})
+    			sp.Parent = outer
+    		end
+    		local card = Theme.new("Frame", { Size = UDim2.new(0, cardW, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = Theme.isDark(rc.pageBg) and Color3.fromRGB(23, 30, 42) or Color3.fromRGB(248, 249, 250), BorderSizePixel = 0, Corner = 2, LayoutOrder = 2 }, {})
+    		card.Parent = outer
+    		Theme.stroke(card, Color3.fromRGB(200, 204, 209), 1)
+    		Theme.list(card, { dir = Enum.FillDirection.Vertical, padding = 4 })
+    		Theme.padding(card, { 4, 4, 4, 4 })
+    		if imgNode then
+    			local img = Media.createImage(imgNode, { width = math.max(80, cardW - 10), pageBg = rc.pageBg, onNavigate = rc.navigate })
+    			img.LayoutOrder = 1; img.Parent = card
+    		end
+    		if #caption > 0 then
+    			local cap = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = 2 }, {})
+    			cap.Parent = card
+    			local cStyle = { fg = Theme.mix(style.fg, rc.pageBg, 0.28), fs = math.clamp(math.floor(12.5 * zoom + 0.5), 9, 18), bold = false, italic = false, underline = false, strike = false, align = (align == "center" and "center" or "left"), font = "sans", tt = "" }
+    			local _, ch = renderInline(caption, cap, math.max(60, cardW - 14), cStyle, rc)
+    			cap.Size = UDim2.new(1, 0, 0, ch)
     		end
     		return wrapper
     	end
@@ -2299,7 +2463,7 @@ return {
     	local pageFg = Theme.hex(meta.page.fg or "#1a1a1a", Color3.fromRGB(26, 26, 26))
     	local rc = {
     		domRoot = domRoot, viewport = viewport, opts = opts, zoom = opts.zoom or 1,
-    		pageBg = pageBg, pageFg = pageFg, classStyles = meta.classStyles or {}, cleanup = opts.cleanup or {},
+    		pageBg = pageBg, pageFg = pageFg, linkColor = meta.page.linkColor and Theme.hex(meta.page.linkColor, nil) or nil, classStyles = meta.classStyles or {}, cleanup = opts.cleanup or {},
     		gui = {}, forms = {}, anchors = {}, tabId = opts.tabId or 0, audioCount = 0,
     	}
     	-- Clear previous render

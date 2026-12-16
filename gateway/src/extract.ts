@@ -151,6 +151,7 @@ interface Ctx {
   labelForCheck: Set<Element>;
   byId: Map<string, Element>;
   truncated: boolean;
+  mediawiki: boolean;
 }
 
 const MAX_RUNS = 14000;
@@ -220,6 +221,7 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
     stats: { blocks: 0, runs: 0, chars: 0, images: 0, links: 0, scripts: 0, externalScripts: 0, nodes: 0 },
     maxBlocks: opts.maxBlocks ?? 1100, maxRuns: MAX_RUNS, maxChars: MAX_CHARS,
     formStack: [], formCounter: 0, labels: new Map(), labelForCheck: new Set(), byId: new Map(), truncated: false,
+    mediawiki: false,
   };
 
   walkElements(dom, (el) => {
@@ -236,6 +238,7 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
     const id = attr(el, "id");
     if (id) ctx.byId.set(id, el);
   });
+  ctx.mediawiki = !!(ctx.byId.get("bodyContent") && ctx.byId.get("mw-content-text"));
   // label[for] mapping
   walkElements(dom, (el) => {
     if (el.name !== "label") return;
@@ -285,13 +288,33 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
     center: !!(bodyCs.marginLeftAuto && bodyCs.marginRightAuto && bodyCs.maxWidth !== null),
     nodes: [] as any[],
     classStyles: engine.exportClassStyles(),
+    ...(ctx.mediawiki ? { fg: "#202122", linkColor: "#3366cc" } : {}),
   };
 
-  const root = bodyEl || dom;
+  let flowRoot: AnyNode = bodyEl || dom;
+  const wikiLead: any[] = [];
+  if (ctx.mediawiki) {
+    const mwBody = ctx.byId.get("bodyContent");
+    if (mwBody) flowRoot = mwBody;
+    const h1 = ctx.byId.get("firstHeading");
+    const titleText = h1 ? collapseWs(rawText(h1)) : "";
+    if (titleText) {
+      wikiLead.push({
+        t: "heading", level: 1, tag: "h1", id: "firstHeading",
+        runs: [{ text: titleText }],
+        style: { fg: "#202122", fs: 30, bold: false, font: "serif", align: "left", borderBottom: "#a2a9b1" },
+      });
+    }
+    const sub = ctx.byId.get("siteSub");
+    const subText = sub ? collapseWs(rawText(sub)) : "";
+    if (subText) {
+      wikiLead.push({ t: "para", tag: "p", runs: [{ text: subText }], style: { fg: "#54595d", fs: 13 } });
+    }
+  }
   const state: FlowState = { runs: [], blocks: [] };
-  for (const child of (root as any).children || []) emitInline(child, ctx, { cs: bodyCs, code: false }, bodyCs, state);
+  for (const child of (flowRoot as any).children || []) emitInline(child, ctx, { cs: bodyCs, code: false }, bodyCs, state);
   flushRuns(state, ctx);
-  page.nodes = state.blocks;
+  page.nodes = ctx.mediawiki ? arrangeWikiLayout([...wikiLead, ...state.blocks]) : state.blocks;
 
   let title = titleEl ? collapseWs(rawText(titleEl)) : "";
   if (!title) title = (meta["og:title"] || meta["twitter:title"] || "").trim();
@@ -336,6 +359,219 @@ function findFirstHeading(dom: AnyNode): Element | null {
   };
   visit(dom);
   return found;
+}
+
+function classTokens(el: Element): Set<string> {
+  return new Set((attr(el, "class") || "").toLowerCase().split(/\s+/).filter(Boolean));
+}
+
+function wikiRunsText(runs: Run[] | undefined): string {
+  return (runs || []).map((r) => r.text || "").join("");
+}
+
+function wikiTextLen(runs: Run[] | undefined): number {
+  return wikiRunsText(runs).replace(/\s+/g, " ").trim().length;
+}
+
+function wikiLineCount(text: string, cpl: number): number {
+  if (!text.trim()) return 1;
+  let lines = 1, cur = 0;
+  for (const word of text.trim().split(/\s+/)) {
+    const wl = Math.min(word.length, Math.max(1, cpl));
+    if (cur === 0) cur = wl;
+    else if (cur + 1 + wl <= cpl) cur += 1 + wl;
+    else { lines++; cur = wl; }
+  }
+  return lines;
+}
+
+function wikiLineH(fs: number): number {
+  return Math.ceil(fs * 1.36) + 3;
+}
+
+function wikiImageH(node: any, avail: number): number {
+  const nw = Number(node.w) || avail;
+  const nh = Number(node.h) || Math.round(nw * 0.75);
+  let dispW = (nw <= 120 && nh <= 120) ? nw : Math.min(avail, nw);
+  let dispH = dispW * (nh / Math.max(nw, 1));
+  if (dispH > 460) { dispW *= 460 / dispH; dispH = 460; }
+  return dispH;
+}
+
+function estimateInfoboxHeight(ib: any, width: number): number {
+  let h = 0;
+  if (ib.title?.length) {
+    const txt = wikiRunsText(ib.title);
+    const parts = txt.split("\n");
+    const titleFs = ib.titleFs || 18;
+    if (parts.length > 1) {
+      h += wikiLineH(titleFs) + wikiLineH(Math.min(titleFs, 15));
+    } else {
+      const cpl = Math.max(10, Math.floor((width - 12) / (titleFs * 0.52)));
+      h += wikiLineCount(txt, cpl) * wikiLineH(titleFs);
+    }
+    h += 12;
+  }
+  const imgs = ib.images || [];
+  if (imgs.length) {
+    const iw = width - 12;
+    let children = 1;
+    let ih = wikiImageH(imgs[0], iw);
+    if (imgs.length >= 3) {
+      const cellW = Math.floor((iw - 4) / 2);
+      for (let i = 1; i < imgs.length; i += 2) {
+        children++;
+        let rowH = wikiImageH(imgs[i], cellW);
+        if (imgs[i + 1]) rowH = Math.max(rowH, wikiImageH(imgs[i + 1], cellW));
+        ih += rowH;
+      }
+    }
+    ih += 8 + 4 * (children - 1);
+    h += ih;
+  }
+  if (ib.caption?.length) {
+    const fs = 12;
+    const cpl = Math.max(12, Math.floor((width - 16) / (fs * 0.48)));
+    h += wikiLineCount(wikiRunsText(ib.caption), cpl) * wikiLineH(fs) + 8;
+  }
+  const baseFs = Number(ib.fs) || 13.5;
+  const lineH = wikiLineH(baseFs);
+  const labelW = Math.floor((width - 4) * 0.37);
+  const cplLabel = Math.max(4, Math.floor((labelW - 8) / (baseFs * 0.48)));
+  const valW = Math.max(60, width - labelW);
+  const cplVal = Math.max(6, Math.floor((valW - 8) / (baseFs * 0.48)));
+  const cplHeader = Math.max(8, Math.floor((width - 12) / (baseFs * 0.48)));
+  for (const row of ib.rows || []) {
+    if (row.header) {
+      h += wikiLineCount(wikiRunsText(row.value), cplHeader) * lineH + 6;
+    } else {
+      const ll = wikiLineCount(wikiRunsText(row.label), cplLabel);
+      const vl = wikiLineCount(wikiRunsText(row.value), cplVal);
+      h += Math.max(ll, vl) * lineH + 6;
+    }
+  }
+  return h;
+}
+
+function estimateWikiBlockHeight(block: any, width: number): number {
+  if (!block) return 0;
+  const fs = Number(block.style?.fs) || 16;
+  const lh = wikiLineH(fs);
+  if (block.t === "heading") {
+    const levelFs = Number(block.style?.fs) || [0, 30, 26, 22, 19, 16, 14][block.level || 2] || 22;
+    const lhH = wikiLineH(levelFs);
+    const oneLine = wikiLineCount(wikiRunsText(block.runs), Math.max(8, Math.floor(width / (levelFs * 0.5))));
+    return oneLine * lhH + (block.style?.borderBottom ? 8 : 0);
+  }
+  if (block.t === "para") {
+    const cpl = Math.max(10, Math.floor(width / (fs * 0.475)));
+    const txt = wikiRunsText(block.runs).replace(/\n+/g, " ");
+    return wikiLineCount(txt, cpl) * lh;
+  }
+  return 0;
+}
+
+// Wikipedia/MediaWiki: the infobox floats right of the article text on desktop.
+// Our renderer is a linear column, so put the lead (and as many following
+// heading/paragraph blocks as fit beside the infobox) in a two-column row.
+function arrangeWikiLayout(blocks: any[]): any[] {
+  const idx = blocks.findIndex((b) => b && b.t === "infobox");
+  if (idx < 0) return blocks;
+  const infobox = blocks[idx];
+  const rightWidth = 300, gap = 24, estLeftW = 537;
+  let end = idx + 1;
+  while (end < blocks.length) {
+    const b = blocks[end];
+    if (!b) break;
+    if (b.t === "heading" && (b.level || 2) >= 2) break;
+    if (b.t === "infobox" || b.t === "columns") break;
+    end++;
+  }
+  const left = blocks.slice(idx + 1, end);
+  let estLeft = 0;
+  for (const b of left) estLeft += estimateWikiBlockHeight(b, estLeftW) + 10;
+  const ibEst = estimateInfoboxHeight(infobox, rightWidth);
+  let cursor = end;
+  while (cursor < blocks.length) {
+    const b = blocks[cursor];
+    if (!b || (b.t !== "para" && b.t !== "heading")) break;
+    if (b.t === "heading" && (b.level || 2) < 2) break;
+    const estBlock = estimateWikiBlockHeight(b, estLeftW) + 10;
+    if (estLeft + estBlock > ibEst + 130) break;
+    left.push(b);
+    estLeft += estBlock;
+    cursor++;
+  }
+  // Do not leave a trailing heading dangling right above the full-width continuation.
+  while (left.length && left[left.length - 1].t === "heading") {
+    left.pop();
+    cursor--;
+  }
+  const columns: any = { t: "columns", gap, rightWidth, left, right: [infobox] };
+  const base = [...blocks.slice(0, idx), columns, ...blocks.slice(cursor)];
+  return arrangeWikiFloats(base);
+}
+
+// Right-floated article thumbnails: pair each right-aligned figure with the
+// paragraph that would wrap beside it on Wikipedia, avoiding a big empty gap.
+function estimateWikiFigureHeight(fig: any): number {
+  const img = fig.image;
+  const naturalW = (img && Number(img.w)) || 250;
+  const cardW = Math.min(861, Math.max(180, Math.floor(naturalW)));
+  let h = 12; // card padding + gap
+  if (img) h += wikiImageH(img, Math.max(80, cardW - 10));
+  if (fig.caption?.length) {
+    const fs = 12.5;
+    const cpl = Math.max(10, Math.floor(Math.max(60, cardW - 14) / (fs * 0.48)));
+    h += wikiLineCount(wikiRunsText(fig.caption), cpl) * wikiLineH(fs);
+  }
+  return h;
+}
+
+function arrangeWikiFloats(blocks: any[]): any[] {
+  const out: any[] = [];
+  const estWidth = 861, gap = 24;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b || b.t !== "figure" || b.align !== "right" || !b.image) { out.push(b); continue; }
+    const naturalW = Number(b.image.w) || 250;
+    if (naturalW > 380) { out.push(b); continue; }
+    let j = i + 1;
+    if (!blocks[j] || blocks[j].t !== "para") { out.push(b); continue; }
+    const figW = Math.min(estWidth, Math.max(180, Math.floor(naturalW)));
+    const leftW = Math.max(240, estWidth - figW - gap);
+    const figH = estimateWikiFigureHeight(b);
+    const left: any[] = [];
+    let est = 0;
+    while (j < blocks.length && blocks[j] && blocks[j].t === "para") {
+      const h = estimateWikiBlockHeight(blocks[j], leftW) + 10;
+      if (left.length > 0 && est + h > figH + 45) break;
+      left.push(blocks[j]);
+      est += h;
+      j++;
+      if (est >= figH) break;
+    }
+    if (!left.length) { out.push(b); continue; }
+    out.push({ t: "columns", gap, rightWidth: figW, left, right: [b] });
+    i = j - 1;
+  }
+  return out;
+}
+
+function runsFromElement(el: Element, ctx: Ctx, cs?: ComputedStyle): Run[] {
+  const c = cs || ctx.engine.compute(el);
+  const st: FlowState = { runs: [], blocks: [] };
+  for (const ch of el.children || []) emitInline(ch, ctx, { cs: c, code: false }, c, st);
+  const out: Run[] = [];
+  const add = (runs: Run[] | undefined) => {
+    const trimmed = trimRuns((runs || []).slice());
+    if (!trimmed.length) return;
+    if (out.length) out.push({ text: "\n" });
+    out.push(...trimmed);
+  };
+  for (const b of st.blocks) if (b.t === "para") add(b.runs);
+  if (st.runs.length) add(st.runs);
+  return trimRuns(out);
 }
 
 function baseRunStyle(cs: ComputedStyle, blockCs: ComputedStyle, href: string | undefined, code: boolean): Partial<Run> & { text: "" } {
@@ -694,6 +930,15 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
 
   const cs = ctx.engine.compute(el);
   if (cs.displayNone) return [];
+  const classes = classTokens(el);
+  if (ctx.mediawiki) {
+    const elId = attr(el, "id") || "";
+    if (elId === "siteSub" || classes.has("vector-body-before-content") || classes.has("mw-indicators") || classes.has("mw-editsection") ||
+        classes.has("mw-jump-link") || classes.has("navbox") || classes.has("sistersitebox") || classes.has("mw-authority-control") ||
+        classes.has("mw-empty-elt") || classes.has("mw-kartographer-container") || classes.has("mw-kartographer-maplink") || classes.has("noviewer")) {
+      return [];
+    }
+  }
   const ids = nodeIds(el);
   const style = styleToJson(cs, parentCs, { includePad: true });
   // Old-school presentational attributes still common on classic sites.
@@ -724,6 +969,15 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
   if (tag === "iframe") { const e = makeEmbed(el, ctx); if (!e) return []; ctx.stats.blocks++; return [e]; }
   if (CONTROL_TAGS.has(tag)) { const list = controlNodes(el, tag, ctx); for (const n of list) { ctx.stats.blocks++; n.style = pickVisualStyle(style); } return list; }
 
+  if (tag === "table" && ctx.mediawiki && classes.has("infobox")) {
+    const ib = convertInfobox(el, cs, ctx);
+    if (ib) { ctx.stats.blocks++; return [ib]; }
+  }
+  if (ctx.mediawiki && (tag === "figure" || (tag === "div" && classes.has("thumb")))) {
+    const fig = convertWikiFigure(el, cs, ctx, classes, tag);
+    if (fig) { ctx.stats.blocks++; return [fig]; }
+    return [];
+  }
   if (tag === "table" && !isLayoutTable(el)) {
     const t = convertTable(el, cs, parentCs, ctx, ids);
     if (t) { ctx.stats.blocks++; return [t]; }
@@ -756,6 +1010,7 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
     const level = Number(tag[1]);
     const sty = pickVisualStyle(style);
     const first = blocks[0];
+    if (ctx.mediawiki && level === 2) sty.borderBottom = "#a2a9b1";
     if (first && first.t === "para" && !first.tag) {
       first.t = "heading"; first.level = level; first.tag = tag; first.runs = first.runs; Object.assign(first, ids); first.style = sty;
       ctx.stats.blocks++;
@@ -798,6 +1053,9 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
   }
   if (!blocks.length) return [];
   const containerStyle = pickVisualStyle(style, true);
+  if (ctx.mediawiki && (tag === "div" || tag === "section") && !containerStyle.bg && !containerStyle.pad && !containerStyle.fg && !containerStyle.fs && !containerStyle.bold && !containerStyle.italic && !containerStyle.align && !containerStyle.font && !containerStyle.tt) {
+    return blocks;
+  }
   const keepContainer = !!ids.id || !!ids.cls || !!containerStyle.bg || !!containerStyle.pad || tag === "li" || tag === "summary" || tag === "legend";
   if (!keepContainer && blocks.length === 1 && blocks[0].t === "para" && !blocks[0].tag) {
     // Transparent wrapper with a single anonymous paragraph: keep it flat.
@@ -919,4 +1177,96 @@ function convertTable(el: Element, cs: ComputedStyle, parentCs: ComputedStyle, c
   }
   if (!rows.length) return null;
   return { t: "table", rows, tag: "table", ...ids, style: pickVisualStyle(styleToJson(cs, parentCs), true) };
+}
+
+
+function convertWikiFigure(el: Element, cs: ComputedStyle, ctx: Ctx, classes: Set<string>, tag: string): any | null {
+  let imgEl: Element | null = null;
+  walkElements(el, (n) => { if (!imgEl && n.name === "img") imgEl = n; });
+  let image: any = null;
+  if (imgEl) image = makeImage(imgEl, ctx);
+  let capEl: Element | null = null;
+  if (tag === "figure") {
+    capEl = findFirst(el, "figcaption");
+  } else {
+    walkElements(el, (n) => { if (!capEl && classTokens(n).has("thumbcaption")) capEl = n; });
+  }
+  const caption = capEl ? runsFromElement(capEl, ctx) : [];
+  if (!image && !caption.length) return null;
+  let align = "right";
+  if (classes.has("mw-halign-left") || classes.has("tleft") || classes.has("floatleft")) align = "left";
+  else if (classes.has("mw-halign-center") || classes.has("center") || classes.has("tnone")) align = "center";
+  const out: any = { t: "figure", tag: "figure", align, caption };
+  if (image) out.image = image;
+  const cls = attr(el, "class");
+  if (cls) out.cls = cls.slice(0, 160);
+  return out;
+}
+
+function convertInfobox(el: Element, cs: ComputedStyle, ctx: Ctx): any | null {
+  const rowEls: Element[] = [];
+  collectRows(el, rowEls);
+  let title: Run[] | undefined;
+  let titleBg: string | undefined;
+  let titleFg: string | undefined;
+  let titleFs: number | undefined;
+  let caption: Run[] | undefined;
+  const images: any[] = [];
+  const rows: any[] = [];
+  for (const tr of rowEls) {
+    const cells: Element[] = [];
+    for (const c of tr.children || []) {
+      if (isTag(c)) {
+        const ct = c.name.toLowerCase();
+        if (ct === "td" || ct === "th") cells.push(c);
+      }
+    }
+    if (!cells.length) continue;
+    if (cells.length === 1) {
+      const cell = cells[0];
+      const cls = classTokens(cell);
+      const cellCs = ctx.engine.compute(cell);
+      if (cls.has("infobox-above")) {
+        title = runsFromElement(cell, ctx, cellCs);
+        titleBg = cellCs.bg || undefined;
+        titleFg = cellCs.color;
+        titleFs = cellCs.fontSize;
+        continue;
+      }
+      if (cls.has("infobox-image") || cls.has("infobox-full-data") || cls.has("infobox-img") || cls.has("infobox-image-container")) {
+        if (cls.has("infobox-image") || cls.has("infobox-img")) {
+          walkElements(cell, (n) => {
+            if (n.name === "img") {
+              const img = makeImage(n, ctx);
+              if (img) images.push(img);
+            }
+          });
+        }
+        let capEl: Element | null = null;
+        walkElements(cell, (n) => { if (!capEl && classTokens(n).has("infobox-caption")) capEl = n; });
+        if (capEl) caption = runsFromElement(capEl, ctx);
+        if (images.length) continue;
+      }
+      if (cls.has("infobox-caption")) {
+        caption = runsFromElement(cell, ctx, cellCs);
+        continue;
+      }
+      const value = runsFromElement(cell, ctx, cellCs);
+      if (!value.length) continue;
+      const header = cls.has("infobox-header") || cls.has("infobox-subheader") || cell.name === "th";
+      rows.push({ header: header || undefined, value, valueStyle: pickVisualStyle(styleToJson(cellCs, cs), true) });
+      continue;
+    }
+    // Typical infobox row: label (th) + value (td).
+    const label = runsFromElement(cells[0], ctx);
+    const value = runsFromElement(cells[1], ctx);
+    if (!label.length && !value.length) continue;
+    rows.push({ label, value });
+  }
+  if (!title?.length && !images.length && !rows.length) return null;
+  return {
+    t: "infobox", tag: "table", cls: (attr(el, "class") || "infobox").slice(0, 120),
+    bg: cs.bg || "#f8f9fa", fg: cs.color || "#202122",
+    title, titleBg, titleFg, titleFs, images, caption, rows,
+  };
 }
