@@ -23,12 +23,16 @@ export interface ComputedStyle {
   transform: "" | "uppercase" | "lowercase" | "capitalize";
   displayNone: boolean;
   pad: [number, number, number, number];
+  maxWidth: number | null;
+  marginLeftAuto: boolean;
+  marginRightAuto: boolean;
 }
 
 export const ROOT_STYLE: ComputedStyle = {
   color: "#1a1a1a", bg: null, fontSize: 16, bold: false, italic: false,
   underline: false, strike: false, align: "left", font: "sans",
   transform: "", displayNone: false, pad: [0, 0, 0, 0],
+  maxWidth: null, marginLeftAuto: false, marginRightAuto: false,
 };
 
 const NAMED: Record<string, string> = {
@@ -120,8 +124,10 @@ const KEEP = new Set([
   "text-decoration", "text-decoration-line", "text-align", "display", "visibility",
   "font-family", "text-transform", "padding", "padding-top", "padding-right",
   "padding-bottom", "padding-left", "opacity",
+  "font", "max-width", "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
 ]);
 const SHORTHAND_PAD = ["padding-top", "padding-right", "padding-bottom", "padding-left"];
+const SHORTHAND_MARGIN = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
 
 function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -154,7 +160,11 @@ function parseDecls(block: string): Decl[] {
     if (/!important\s*$/i.test(value)) { important = true; value = value.replace(/!important\s*$/i, "").trim(); }
     if (prop.startsWith("--")) { decls.push({ prop, value, important }); continue; }
     if (prop === "padding") {
-      for (const p of expandPadding(value)) decls.push({ prop: p.prop, value: p.value, important });
+      for (const p of expandBox(value, SHORTHAND_PAD)) decls.push({ prop: p.prop, value: p.value, important });
+      continue;
+    }
+    if (prop === "margin") {
+      for (const p of expandBox(value, SHORTHAND_MARGIN)) decls.push({ prop: p.prop, value: p.value, important });
       continue;
     }
     if (!KEEP.has(prop)) continue;
@@ -163,14 +173,27 @@ function parseDecls(block: string): Decl[] {
   return decls;
 }
 
-function expandPadding(value: string): { prop: string; value: string }[] {
+function expandBox(value: string, props: string[]): { prop: string; value: string }[] {
   const parts = value.trim().split(/\s+/).slice(0, 4);
   if (!parts.length) return [];
   const [t, r, b, l] = parts.length === 1 ? [parts[0], parts[0], parts[0], parts[0]]
     : parts.length === 2 ? [parts[0], parts[1], parts[0], parts[1]]
     : parts.length === 3 ? [parts[0], parts[1], parts[2], parts[1]]
     : parts;
-  return SHORTHAND_PAD.map((prop, i) => ({ prop, value: [t, r, b, l][i] }));
+  return props.map((prop, i) => ({ prop, value: [t, r, b, l][i] }));
+}
+
+function parseFontShorthand(value: string, baseSize: number): { fontSize?: number; bold?: boolean; italic?: boolean; font?: FontKind } | null {
+  // font: [style] [weight] size[/line-height] family
+  const m = value.trim().match(/^(?:(italic|oblique)\s+)?(?:(bold|bolder|normal|[1-9]00)\s+)?([\d.]+(?:px|pt|em|rem|%))(?:\s*\/\s*[\d.]+(?:px|pt|em|rem|%)?)?\s+(.+)$/i);
+  if (!m) return null;
+  const out: { fontSize?: number; bold?: boolean; italic?: boolean; font?: FontKind } = {};
+  if (m[1]) out.italic = true;
+  if (m[2]) { const w = m[2].toLowerCase(); out.bold = w === "bold" || w === "bolder" || (parseInt(w, 10) >= 600); }
+  const size = parseLength(m[3], baseSize);
+  if (size !== null) out.fontSize = Math.max(9, Math.min(56, size));
+  out.font = detectFont(m[4]);
+  return out;
 }
 
 function declSubsetForClass(decls: Decl[]): Record<string, string> {
@@ -310,8 +333,7 @@ export class CssEngine {
     let parent = el.parent;
     while (parent && (parent as any).type !== "tag") parent = (parent as any).parent;
     const base: ComputedStyle = parent ? this.compute(parent as Element) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
-    const style: ComputedStyle = { ...base, pad: [...base.pad] as [number, number, number, number] };
-    let forcedColor: { value: string; important: boolean } | null = null;
+    const style: ComputedStyle = { ...base, pad: [...base.pad] as [number, number, number, number], maxWidth: null, marginLeftAuto: false, marginRightAuto: false };
     const applyDecls = (decls: Decl[]) => {
       for (const d0 of decls) {
         if (d0.prop.startsWith("--")) continue;
@@ -363,6 +385,22 @@ export class CssEngine {
         } else if (prop === "text-transform") {
           const lv = value.trim().toLowerCase();
           if (lv === "uppercase" || lv === "lowercase" || lv === "capitalize") style.transform = lv;
+        } else if (prop === "font") {
+          const f = parseFontShorthand(value, base.fontSize);
+          if (f) {
+            if (f.fontSize !== undefined) style.fontSize = f.fontSize;
+            if (f.bold !== undefined) style.bold = f.bold;
+            if (f.italic !== undefined) style.italic = f.italic;
+            if (f.font) style.font = f.font;
+          }
+        } else if (prop === "max-width") {
+          const lv = value.trim().toLowerCase();
+          if (lv === "none" || lv.includes("%") || lv === "fit-content" || lv === "max-content") { style.maxWidth = null; }
+          else { const n = parseLength(value, base.fontSize); if (n !== null && n > 0) style.maxWidth = Math.max(120, Math.min(1800, Math.round(n))); }
+        } else if (prop === "margin-left") {
+          if (value.trim().toLowerCase() === "auto") style.marginLeftAuto = true;
+        } else if (prop === "margin-right") {
+          if (value.trim().toLowerCase() === "auto") style.marginRightAuto = true;
         } else if (prop === "padding-top") setPad(style, 0, parseLength(value, base.fontSize));
         else if (prop === "padding-right") setPad(style, 1, parseLength(value, base.fontSize));
         else if (prop === "padding-bottom") setPad(style, 2, parseLength(value, base.fontSize));
@@ -425,7 +463,10 @@ function declsToClassStyle(decls: Record<string, string>): { fg?: string; bg?: s
 }
 
 function setPad(style: ComputedStyle, i: number, v: number | null) {
-  if (v !== null) style.pad[i] = Math.max(0, Math.min(48, Math.round(v)));
+  if (v === null) return;
+  // Top/bottom can be larger (e.g. body { padding-top: 25vh } as on example.com); sides stay tighter.
+  const maxPad = (i === 0 || i === 2) ? 220 : 120;
+  style.pad[i] = Math.max(0, Math.min(maxPad, Math.round(v)));
 }
 
 export function parseLength(value: string, base: number): number | null {

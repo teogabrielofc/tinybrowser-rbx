@@ -114,6 +114,18 @@ describe("extractPage", () => {
     expect(all.find((n) => n.t === "pre")!.text).toContain("function x()");
   });
 
+  test("example.com-style body CSS: font shorthand, max-width, auto margins, padding, center", () => {
+    const html = '<html><head><style>html{color-scheme:light dark;background:light-dark(#eee,#222)}body{font:16px/1.6 system-ui,sans-serif;max-width:26em;margin:auto;padding:25vh 2em 2em;text-align:center}</style></head><body><p>Hello</p></body></html>';
+    const out = extractPage(html, "https://example.com/", { includeScripts: false });
+    expect(out.page.bg).toBe("#eeeeee");
+    expect(out.page.align).toBe("center");
+    expect(out.page.center).toBe(true);
+    expect(out.page.maxWidth).toBe(416);
+    expect(out.page.pad[0]).toBe(175);
+    expect(out.page.pad[1]).toBe(32);
+    expect(out.page.fs).toBe(16);
+  });
+
   test("layout tables fall through to container flow (Hacker News style)", () => {
     const html = '<table id="main"><tr><td><table><tr><td bgcolor="#ff6600"><a href="/">HN</a></td></tr></table></td></tr><tr><td><table class="itemlist"><tr><td>1.</td><td><a href="/x">Story</a></td></tr></table></td></tr></table>';
     const out = extractPage(html, "https://news.ycombinator.com/", { includeScripts: false });

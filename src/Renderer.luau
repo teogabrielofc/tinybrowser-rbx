@@ -217,7 +217,7 @@ local inflateBlock = inflate
 function Renderer.newDom(tree)
 	local page = tree.page or {}
 	local meta = {
-		page = { bg = page.bg or "#ffffff", fg = page.fg or "#1a1a1a", font = page.font or "sans", fs = page.fs or 16 },
+		page = { bg = page.bg or "#ffffff", fg = page.fg or "#1a1a1a", font = page.font or "sans", fs = page.fs or 16, align = page.align, pad = page.pad, maxWidth = page.maxWidth, center = page.center },
 		classStyles = page.classStyles or {},
 		url = tree.url or "", title = tree.title or "", byId = {},
 	}
@@ -1167,8 +1167,26 @@ function Renderer.render(viewport, domRoot, opts)
 	if viewportW < 100 then viewportW = 780 end
 	local viewportH = viewport.AbsoluteSize.Y
 	if viewportH < 100 then viewportH = 520 end
+	local pageMeta = meta.page or {}
+	local pageAlign = (pageMeta.align == "center" or pageMeta.align == "right") and pageMeta.align or "left"
+	local bodyPad = type(pageMeta.pad) == "table" and pageMeta.pad or nil
+	local topPad, bottomPad = 22, 46
+	if bodyPad then
+		local pt = tonumber(bodyPad[1]) or 0
+		local pb = tonumber(bodyPad[3]) or 0
+		if pt > 0 then topPad = math.clamp(math.floor(pt), 0, 220) end
+		if pb > 0 then bottomPad = math.clamp(math.floor(pb), 24, 160) end
+	end
 	local margin = math.clamp(math.floor((viewportW - 860) / 2), 22, 170)
 	local contentW = math.max(240, viewportW - margin * 2)
+	local contentSize = UDim2.new(1, -margin * 2, 0, 0)
+	-- Paginas com body { max-width: X; margin: 0 auto } (ex.: example.com) usam coluna fixa centralizada.
+	local centeredMax = pageMeta.center == true and tonumber(pageMeta.maxWidth)
+	if centeredMax and centeredMax > 0 then
+		contentW = math.min(math.floor(centeredMax), math.max(240, viewportW - 44))
+		margin = math.max(0, math.floor((viewportW - contentW) / 2))
+		contentSize = UDim2.new(0, contentW, 0, 0)
+	end
 
 	local scroll = Theme.new("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 1, 0), Position = UDim2.fromOffset(0, 0), BackgroundColor3 = pageBg, BorderSizePixel = 0,
@@ -1181,14 +1199,14 @@ function Renderer.render(viewport, domRoot, opts)
 	rc.viewportW = viewportW
 
 	local content = Theme.new("Frame", {
-		Size = UDim2.new(1, -margin * 2, 0, 0), Position = UDim2.fromOffset(margin, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		Size = contentSize, Position = UDim2.fromOffset(margin, 0), AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1, BorderSizePixel = 0,
 	}, {})
 	content.Parent = scroll
 	Theme.list(content, { dir = Enum.FillDirection.Vertical, padding = 10 })
-	Theme.padding(content, { 22, 0, 46, 0 })
+	Theme.padding(content, { topPad, 0, bottomPad, 0 })
 
-	local style = { fg = pageFg, fs = meta.page.fs or 16, bold = false, italic = false, underline = false, strike = false, align = "left", font = meta.page.font or "sans", tt = "" }
+	local style = { fg = pageFg, fs = pageMeta.fs or 16, bold = false, italic = false, underline = false, strike = false, align = pageAlign, font = pageMeta.font or "sans", tt = "" }
 	collectForms(domRoot, rc)
 	rc.navigate = function(url)
 		if opts.onNavigate then opts.onNavigate(url) end

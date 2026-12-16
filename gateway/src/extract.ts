@@ -279,6 +279,10 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
     fg: pageFg,
     font: bodyCs.font,
     fs: Math.max(11, Math.min(22, Math.round(bodyCs.fontSize * 10) / 10)),
+    align: bodyCs.align,
+    pad: bodyCs.pad,
+    maxWidth: bodyCs.maxWidth,
+    center: !!(bodyCs.marginLeftAuto && bodyCs.marginRightAuto && bodyCs.maxWidth !== null),
     nodes: [] as any[],
     classStyles: engine.exportClassStyles(),
   };
