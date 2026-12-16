@@ -1854,14 +1854,16 @@ return {
     			else runs = runsFromDom(el, style, rc) end
     		end
     		if isQuote then
+    			-- A barra decorativa e o texto sao posicionados manualmente: um UIListLayout aqui
+    			-- empilharia a barra como item e empurraria o texto para fora do card (bug do blockquote).
     			local barColor = Theme.mix(style.fg, rc.pageBg, 0.55)
-    			local holder = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = ownBg or Theme.mix(rc.pageBg, style.fg, 0.06), BackgroundTransparency = ownBg and 0 or 0.35, BorderSizePixel = 0, Corner = 8 }, {})
+    			local holder = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = ownBg or Theme.mix(rc.pageBg, style.fg, 0.06), BackgroundTransparency = ownBg and 0 or 0.35, BorderSizePixel = 0, Corner = 8, ClipsDescendants = false }, {})
     			holder.Parent = wrapper
-    			Theme.padding(holder, { 4, 14, 4, 20 })
-    			Theme.list(holder, { dir = Enum.FillDirection.Vertical, padding = 0 })
     			local bar = Theme.new("Frame", { Size = UDim2.new(0, 4, 1, -8), Position = UDim2.fromOffset(8, 4), BackgroundColor3 = barColor, BorderSizePixel = 0, Corner = 2, ZIndex = 3 }, {})
     			bar.Parent = holder
-    			local _, h = renderInline(runs, holder, math.max(80, width - 34), style, rc)
+    			local wrap, h = renderInline(runs, holder, math.max(80, width - 34), style, rc)
+    			wrap.Position = UDim2.fromOffset(20, 4)
+    			wrap.Size = UDim2.new(1, -34, 0, h)
     			holder.Size = UDim2.new(1, 0, 0, h + 8)
     			wrapper.AutomaticSize = Enum.AutomaticSize.None
     			wrapper.Size = UDim2.new(1, 0, 0, h + 8)
