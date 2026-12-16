@@ -222,7 +222,7 @@ export async function renderUrl(rawUrl: string, deps: Deps) {
     await Promise.all(sheetUrls.map(async (cssUrl) => {
       if (deps.oisd.isBlockedUrl(cssUrl)) { extraBlocked++; blockedHosts.add(hostOf(cssUrl)); return; }
       try {
-        const cssRes = await fetchResource(cssUrl, { ...deps, timeoutMs: Math.min(deps.timeoutMs ?? 12_000, 6000) }, { maxBytes: 180_000, timeoutMs: 6000, accept: "text/css,*/*;q=0.1" });
+        const cssRes = await fetchResource(cssUrl, { ...deps, timeoutMs: Math.min(deps.timeoutMs ?? 12_000, 6000) }, { maxBytes: 600_000, timeoutMs: 2500, accept: "text/css,*/*;q=0.1" });
         const cm = cssRes.mime;
         if (cm === "text/css" || cm === "text/plain" || cm === "" || cm === "text/html") linkedCss.set(cssUrl, cssRes.text);
       } catch (e) {

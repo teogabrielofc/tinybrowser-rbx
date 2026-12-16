@@ -177,6 +177,84 @@ describe("extractPage", () => {
     expect(h2.style.borderBottom).toBe("#a2a9b1");
   });
 
+  test("content root selection strips site chrome but keeps article and clickable card links", () => {
+    const html = `<html><head><title>Artigo</title><style>
+      body { background: #ffffff; color: #1a1a1a; }
+      .grid { display: flex; flex-wrap: wrap; }
+      .item { padding: 8px; }
+      .card { background: #202127; padding: 24px; }
+      @media (min-width: 960px) { .item { width: 25%; } }
+    </style></head><body>
+      <header class="site-header"><a href="/home">Site Logo</a><a href="/about">About</a></header>
+      <nav><a href="/a">Nav A</a><a href="/b">Nav B</a></nav>
+      <div id="content" class="page-main">
+        <aside class="sidebar"><a href="/side">Sidebar link</a></aside>
+        <article>
+          <h1>Real Article</h1>
+          <p>First paragraph of the real article with enough text to be selected as content.</p>
+          <div class="grid">
+            <div class="item"><a class="card-link" href="/privacy"><article class="card"><h2>Privacy</h2><p>Block ads and trackers.</p></article></a></div>
+            <div class="item"><a class="card-link" href="/ai"><article class="card"><h2>AI</h2><p>Machine learning.</p></article></a></div>
+            <div class="item"><a class="card-link" href="/games"><article class="card"><h2>Games</h2><p>Play games.</p></article></a></div>
+            <div class="item"><a class="card-link" href="/music"><article class="card"><h2>Music</h2><p>Listen to music.</p></article></a></div>
+          </div>
+          <details class="baseline"><summary>Baseline</summary><p>Hidden extra detail</p></details>
+        </article>
+      </div>
+      <footer>Site Footer</footer>
+    </body></html>`;
+    const out = extractPage(html, "https://site.test/article", { includeScripts: false });
+    const json = JSON.stringify(out.page.nodes);
+    expect(json).toContain("Real Article");
+    expect(json).toContain("First paragraph of the real article");
+    expect(json).not.toContain("Site Logo");
+    expect(json).not.toContain("Nav A");
+    expect(json).not.toContain("Sidebar link");
+    expect(json).not.toContain("Site Footer");
+    expect(json).not.toContain("Hidden extra detail");
+    const grid = JSON.parse(json);
+    function findNode(nodes: any[], pred: (n: any) => boolean): any {
+      for (const n of nodes || []) {
+        if (!n) continue;
+        if (pred(n)) return n;
+        const f = findNode(n.blocks || [], pred);
+        if (f) return f;
+      }
+      return null;
+    }
+    const gridNode = findNode(grid, (n) => n.cls === "grid");
+    expect(gridNode?.layout).toEqual({ cols: 4, gap: 0 });
+    const card = findNode(grid, (n) => n.cls === "card");
+    expect(card?.style?.bg).toBe("#202127");
+    const h2 = findNode(grid, (n) => n.cls === "card" && n.t === "container")?.blocks?.find((b: any) => b.t === "heading");
+    expect(h2?.runs?.[0]?.href).toBe("https://site.test/privacy");
+  });
+
+  test("closed details only render summary; @media desktop rules and dark class apply", () => {
+    const html = `<html><body><style>
+      body { background: #111111; color: #eeeeee; }
+      .sub { color: #000000; }
+      .dark .sub { color: #cccccc; }
+      .cols { display: flex; flex-direction: row; }
+      @media (max-width: 700px) { .cols { display: block; } }
+      @media (min-width: 800px) { .btn { width: 25%; } }
+      .btn { padding: 0 20px; background: #78b3e2; }
+    </style>
+      <main><h1>Dark page</h1><p>Body content text for root selection threshold in this test case.</p>
+      <p class="sub">Subtitle</p>
+      <details><summary>Summary only</summary><p>Should not appear</p></details>
+      <div class="cols"><a class="btn" href="/x">Button</a><span>Other</span></div>
+      </main>
+    </body></html>`;
+    const out = extractPage(html, "https://dark.test/", { includeScripts: false });
+    const json = JSON.stringify(out.page.nodes);
+    expect(json).toContain("Summary only");
+    expect(json).not.toContain("Should not appear");
+    expect(json).toContain("#cccccc");
+    const engine = new CssEngine([".cols{display:flex;flex-direction:row}@media (max-width:700px){.cols{display:block}}@media (min-width:800px){.btn{width:25%}}"]);
+    expect(engine.ruleCount).toBeGreaterThan(0);
+  });
+
   test("layout tables fall through to container flow (Hacker News style)", () => {
     const html = '<table id="main"><tr><td><table><tr><td bgcolor="#ff6600"><a href="/">HN</a></td></tr></table></td></tr><tr><td><table class="itemlist"><tr><td>1.</td><td><a href="/x">Story</a></td></tr></table></td></tr></table>';
     const out = extractPage(html, "https://news.ycombinator.com/", { includeScripts: false });

@@ -180,7 +180,7 @@ export function collectStylesheets(dom: AnyNode, pageUrl: string): string[] {
       if (url) out.push(url);
     }
   });
-  return Array.from(new Set(out)).slice(0, 4);
+  return Array.from(new Set(out)).slice(0, 12);
 }
 
 export function extractPage(html: string, pageUrl: string, opts: ExtractOptions = {}) {
@@ -272,8 +272,17 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
     ctx.stats.scripts = ctx.scripts.length;
   }
 
-  const bodyCs: ComputedStyle = bodyEl ? engine.compute(bodyEl) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
-  const htmlCs: ComputedStyle = htmlEl ? engine.compute(htmlEl) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
+  let bodyCs: ComputedStyle = bodyEl ? engine.compute(bodyEl) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
+  let htmlCs: ComputedStyle = htmlEl ? engine.compute(htmlEl) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
+  // Sites that compute a dark palette but rely on JS to add the .dark class (VitePress etc.)
+  const initialBg = bodyCs.bg || htmlCs.bg;
+  if (initialBg && isDark(initialBg) && htmlEl && !classTokens(htmlEl).has("dark")) {
+    htmlEl.attribs = htmlEl.attribs || {};
+    htmlEl.attribs.class = ((htmlEl.attribs.class || "") + " dark").trim();
+    engine.resetCache();
+    if (bodyEl) bodyCs = engine.compute(bodyEl);
+    htmlCs = engine.compute(htmlEl);
+  }
   const pageBg = bodyCs.bg || htmlCs.bg || "#ffffff";
   let pageFg = bodyCs.color;
   if (isDark(pageBg) && pageFg === ROOT_STYLE.color) pageFg = "#f1f5f9";
@@ -293,6 +302,10 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
 
   let flowRoot: AnyNode = bodyEl || dom;
   const wikiLead: any[] = [];
+  if (!ctx.mediawiki) {
+    const picked = pickContentRoot(dom, bodyEl);
+    if (picked) flowRoot = picked;
+  }
   if (ctx.mediawiki) {
     const mwBody = ctx.byId.get("bodyContent");
     if (mwBody) flowRoot = mwBody;
@@ -363,6 +376,168 @@ function findFirstHeading(dom: AnyNode): Element | null {
 
 function classTokens(el: Element): Set<string> {
   return new Set((attr(el, "class") || "").toLowerCase().split(/\s+/).filter(Boolean));
+}
+
+function isChromeToken(el: Element): boolean {
+  const all = ((attr(el, "id") || "") + " " + (attr(el, "class") || "")).toLowerCase();
+  if (!all.trim()) return false;
+  if (/skip-to-|skip-link|skip-content|screen-reader|visually-hidden/.test(all)) return true;
+  for (const tok of all.split(/\s+/)) {
+    if (!tok) continue;
+    if (tok === "sr-only" || tok === "a11y-menu" || tok === "article-footer" || tok.includes("breadcrumb") || tok.includes("feedback-widget")) return true;
+    if (tok.startsWith("skip-")) return true;
+  }
+  return false;
+}
+
+function resolveAnchorHref(el: Element, ctx: Ctx): string | undefined {
+  const rawHref = (attr(el, "href") || "").trim();
+  if (!rawHref) return undefined;
+  if (rawHref.startsWith("#") || rawHref.startsWith("tb://")) return rawHref;
+  if (/^javascript:/i.test(rawHref)) return undefined;
+  const resolved = resolveUrl(rawHref, ctx.baseUrl);
+  if (resolved) { ctx.stats.links++; return resolved; }
+  return undefined;
+}
+
+function hasBlockDescendant(el: Element): boolean {
+  let found = false;
+  const visit = (n: AnyNode) => {
+    if (found || !isTag(n)) return;
+    for (const c of n.children || []) {
+      if (!isTag(c)) continue;
+      const ct = c.name.toLowerCase();
+      if (BLOCK_TAGS.has(ct) || ct === "article" || ct === "section" || ct === "li" || ct === "tr") { found = true; return; }
+      visit(c);
+      if (found) return;
+    }
+  };
+  visit(el);
+  return found;
+}
+
+function applyHrefToBlocks(blocks: any[], href: string, color: string): void {
+  const applyRuns = (runs: any[] | undefined) => {
+    for (const r of runs || []) {
+      if (!r || typeof r.text !== "string") continue;
+      if (!r.href) r.href = href;
+      if (!r.c && color) r.c = color;
+    }
+  };
+  const visit = (node: any) => {
+    if (!node) return;
+    applyRuns(node.runs);
+    if (node.blocks) for (const b of node.blocks) visit(b);
+    if (node.items) for (const it of node.items) {
+      applyRuns(it.runs);
+      for (const ch of it.children || []) visit(ch);
+    }
+    if (node.rows) for (const row of node.rows) for (const cell of row.cells || []) applyRuns(cell.runs);
+  };
+  for (const b of blocks) visit(b);
+}
+
+function textLenOf(el: Element): number {
+  const skip = new Set(["script", "style", "noscript", "template", "nav", "footer", "aside"]);
+  let out = "";
+  const visit = (n: AnyNode) => {
+    if (isText(n)) { out += n.data || ""; return; }
+    if (!isTag(n)) { for (const c of (n as any).children || []) visit(c); return; }
+    if (skip.has(n.name.toLowerCase())) return;
+    for (const c of n.children || []) visit(c);
+  };
+  visit(el);
+  return out.replace(/\s+/g, " ").trim().length;
+}
+
+function pickContentRoot(dom: AnyNode, bodyEl: Element | null): Element | null {
+  const bodyLen = textLenOf(bodyEl || (dom as any));
+  if (bodyLen < 180) return null;
+  const cands: { el: Element; semantic: boolean }[] = [];
+  walkElements(dom, (el) => {
+    const tag = el.name.toLowerCase();
+    if (tag === "body" || tag === "html") return;
+    const role = (attr(el, "role") || "").toLowerCase();
+    const id = (attr(el, "id") || "").toLowerCase();
+    const cls = (attr(el, "class") || "").toLowerCase();
+    if (tag === "main" || role === "main" || tag === "article") {
+      cands.push({ el, semantic: true });
+      return;
+    }
+    const s = (id + " " + cls).trim();
+    if (!s) return;
+    if (/(sidebar|nav|footer|header|menu|modal|popup|comment|share|toolbar)/.test(s)) return;
+    if (s.includes("vpcontent") || s.includes("markdown-body") || /(^|[\s_-])(content|main|article|post|entry|prose|markdown|readme)([\s_-]|$)/.test(s)) {
+      cands.push({ el, semantic: false });
+    }
+  });
+  let best: Element | null = null;
+  let bestScore = 0;
+  for (const c of cands.slice(0, 80)) {
+    const len = textLenOf(c.el);
+    if (len < 180) continue;
+    if (len / Math.max(1, bodyLen) < 0.18) continue;
+    const score = len * (c.semantic ? 1.55 : 1);
+    if (score > bestScore) { bestScore = score; best = c.el; }
+  }
+  return best;
+}
+
+function inFlexRowAncestor(el: AnyNode, ctx: Ctx): boolean {
+  let p: any = el.parent;
+  for (let i = 0; i < 3 && p; i++) {
+    if (isTag(p)) {
+      const ps = ctx.engine.compute(p as Element);
+      if (ps.displayKind === "flex" && ps.flexDir === "row") return true;
+    }
+    p = p.parent;
+  }
+  return false;
+}
+
+function computeContainerLayout(el: Element, cs: ComputedStyle, blocks: any[], ctx: Ctx): { cols: number; gap: number } | null {
+  if (blocks.length < 2) return null;
+  const display = cs.displayKind;
+  let cols = 0;
+  if (display === "grid") {
+    cols = cs.gridCols || 2;
+  } else if (display === "flex" && cs.flexDir !== "column") {
+    const childEls: Element[] = [];
+    for (const c of el.children || []) {
+      if (!isTag(c) || isHidden(c) || SKIP_TAGS.has(c.name.toLowerCase()) || c.name.toLowerCase() === "svg") continue;
+      const ccs = ctx.engine.compute(c);
+      if (ccs.displayNone) continue;
+      childEls.push(c);
+    }
+    const pcts: number[] = [];
+    for (const c of childEls) {
+      const w = ctx.engine.compute(c).widthPct;
+      if (w !== null && w > 0 && w <= 50) pcts.push(w);
+    }
+    let auto = false;
+    if (pcts.length >= 2) {
+      const counts: Record<string, number> = {};
+      for (const w of pcts) counts[String(w)] = (counts[String(w)] || 0) + 1;
+      let bestP = 0, bestC = 0;
+      for (const [k, v] of Object.entries(counts)) if (v > bestC) { bestC = v; bestP = Number(k); }
+      if (bestC >= Math.max(2, Math.ceil(childEls.length / 2))) cols = Math.round(100 / bestP);
+    }
+    if (!cols) {
+      auto = true;
+      if (cs.flexWrap) {
+        const n = blocks.length;
+        cols = n <= 4 ? n : 2;
+      } else if (blocks.length <= 5) {
+        cols = blocks.length;
+      }
+    }
+    if (!cols || cols < 2) return null;
+    cols = Math.max(2, Math.min(6, Math.min(cols, blocks.length)));
+    return { cols, gap: cs.gap || 0, ...(auto ? { auto: true } : {}) };
+  }
+  if (!cols || cols < 2) return null;
+  cols = Math.max(2, Math.min(6, Math.min(cols, blocks.length)));
+  return { cols, gap: cs.gap || 0 };
 }
 
 function wikiRunsText(runs: Run[] | undefined): string {
@@ -656,7 +831,9 @@ function emitInline(node: AnyNode, ctx: Ctx, info: { cs: ComputedStyle; href?: s
   if (ctx.stats.nodes++ > 60000) { ctx.truncated = true; return; }
   const tag = node.name.toLowerCase();
   if (SKIP_TAGS.has(tag)) return;
+  if (tag === "aside" || SKIP_CHROME_TAGS.has(tag)) return;
   if (isHidden(node)) return;
+  if (isChromeToken(node)) return;
   const cs = ctx.engine.compute(node);
   if (cs.displayNone) return;
 
@@ -717,12 +894,43 @@ function emitInline(node: AnyNode, ctx: Ctx, info: { cs: ComputedStyle; href?: s
   // Inline element: inherit style and flags, recurse into children.
   let href = info.href;
   if (tag === "a") {
-    const rawHref = (attr(node, "href") || "").trim();
-    if (rawHref.startsWith("#") || rawHref.startsWith("tb://")) href = rawHref;
-    else if (rawHref && !/^javascript:/i.test(rawHref)) {
-      const resolved = resolveUrl(rawHref, ctx.baseUrl);
-      if (resolved) { href = resolved; ctx.stats.links++; } else href = undefined;
-    } else href = undefined;
+    href = resolveAnchorHref(node, ctx);
+    const hasBlocks = hasBlockDescendant(node);
+    const visual = !!cs.bg || cs.pad.some((p) => p > 0);
+    const parentEl = isTag(node.parent as AnyNode) ? (node.parent as Element) : null;
+    let parentElems = 0;
+    if (parentEl) for (const c of parentEl.children || []) if (isTag(c)) parentElems++;
+    const isButtonLike = visual && !hasBlocks && (parentElems === 1 || cs.displayKind === "block");
+    if (hasBlocks || (visual && (inFlexRowAncestor(node, ctx) || isButtonLike))) {
+      flushRuns(state, ctx);
+      const childState: FlowState = { runs: [], blocks: [] };
+      for (const c of node.children || []) emitInline(c, ctx, { cs, href, code: info.code }, cs, childState);
+      flushRuns(childState, ctx);
+      const blocks = childState.blocks;
+      if (!blocks.length) return;
+      if (href) applyHrefToBlocks(blocks, href, cs.color);
+      const ids = nodeIds(node);
+      const sty = pickVisualStyle(styleToJson(cs, blockCs, { includePad: true }), true);
+      const keepWrapper = Object.keys(sty).length > 0 && (visual || !!ids.id);
+      const flattenSingle = hasBlocks && blocks.length === 1 && blocks[0].t === "container";
+      if (flattenSingle && Object.keys(sty).length > 0 && blocks[0].style) {
+        const cs0 = blocks[0].style;
+        for (const k of ["bg", "fg", "fs", "bold", "italic", "underline", "strike", "align", "font", "tt", "pad"]) {
+          if (cs0[k] === undefined && sty[k] !== undefined) cs0[k] = sty[k];
+        }
+      } else if (flattenSingle && Object.keys(sty).length > 0) {
+        blocks[0].style = { ...sty };
+      }
+      if (!keepWrapper || flattenSingle) {
+        for (const b of blocks) state.blocks.push(b);
+        return;
+      }
+      const pill = visual && !hasBlocks && !isButtonLike;
+      const pillW = pill ? Math.min(420, Math.max(40, Math.ceil(rawText(node).replace(/\s+/g, " ").trim().length * (cs.fontSize || 16) * 0.56 + cs.pad[3] + cs.pad[1] + 6))) : undefined;
+      ctx.stats.blocks++;
+      state.blocks.push({ t: "container", tag: "a", href, blocks, ...ids, style: sty, ...(pill ? { pill: true, pillW } : {}) });
+      return;
+    }
   }
   const code = info.code || tag === "code" || tag === "kbd" || tag === "samp" || tag === "tt";
   // font[color] attribute
@@ -787,13 +995,15 @@ function makeImage(el: Element, ctx: Ctx, href?: string): any | null {
   if (w === 1 && h === 1) return null; // tracking pixel
   const alt = (attr(el, "alt") || attr(el, "title") || "").trim().slice(0, 160);
   const ids = nodeIds(el);
+  const imgCs = ctx.engine.compute(el);
+  const mw = (!w && imgCs.maxWidth && imgCs.maxWidth > 0) ? imgCs.maxWidth : undefined;
   if (ctx.isBlocked(resolved)) {
     ctx.blockedSubs++;
     ctx.blockedHosts.add(hostOf(resolved));
     return { t: "image", blocked: true, alt, href, ...ids };
   }
   ctx.stats.images++;
-  return { t: "image", src: resolved, alt, w, h, href, ...ids };
+  return { t: "image", src: resolved, alt, w, h, mw, href, ...ids };
 }
 
 function makeVideo(el: Element, ctx: Ctx): any | null {
@@ -926,7 +1136,9 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
   if (SKIP_TAGS.has(tag)) return [];
   if (isHidden(el)) return [];
   const role = (attr(el, "role") || "").toLowerCase();
-  if (SKIP_ROLES.has(role) || SKIP_CHROME_TAGS.has(tag)) return [];
+  if (SKIP_ROLES.has(role) || SKIP_CHROME_TAGS.has(tag) || tag === "aside") return [];
+  if (tag === "header" && !findFirst(el, "h1") && !findFirst(el, "h2")) return [];
+  if (isChromeToken(el)) return [];
 
   const cs = ctx.engine.compute(el);
   if (cs.displayNone) return [];
@@ -1004,7 +1216,20 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
     return [decorate({ t: "container", tag: "form", blocks, formId, formAction: action, formMethod: method, ...ids, style: pickVisualStyle(style) }, ctx)];
   }
 
+  if (tag === "details" && !hasAttr(el, "open")) {
+    let sumEl: Element | null = null;
+    for (const c of el.children || []) if (isTag(c) && c.name === "summary") { sumEl = c; break; }
+    if (!sumEl) return [];
+    const sumCs = ctx.engine.compute(sumEl);
+    const sumBlocks = flowChildren(sumEl, sumCs, ctx);
+    if (!sumBlocks.length) return [];
+    const detStyle = pickVisualStyle(style, true);
+    if (!Object.keys(detStyle).length && !ids.id && !ids.cls) return sumBlocks;
+    ctx.stats.blocks++;
+    return [decorate({ t: "container", tag: "details", blocks: sumBlocks, ...ids, style: detStyle }, ctx)];
+  }
   const blocks = flowChildren(el, cs, ctx);
+  const layoutInfo = (ctx.mediawiki ? null : computeContainerLayout(el, cs, blocks, ctx));
 
   if (HEADINGS.has(tag)) {
     const level = Number(tag[1]);
@@ -1013,6 +1238,7 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
     if (ctx.mediawiki && level === 2) sty.borderBottom = "#a2a9b1";
     if (first && first.t === "para" && !first.tag) {
       first.t = "heading"; first.level = level; first.tag = tag; first.runs = first.runs; Object.assign(first, ids); first.style = sty;
+      for (const r of first.runs || []) if (r.href && !r.c) r.c = cs.color;
       ctx.stats.blocks++;
       return blocks;
     }
@@ -1057,15 +1283,15 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
     return blocks;
   }
   const keepContainer = !!ids.id || !!ids.cls || !!containerStyle.bg || !!containerStyle.pad || tag === "li" || tag === "summary" || tag === "legend";
-  if (!keepContainer && blocks.length === 1 && blocks[0].t === "para" && !blocks[0].tag) {
+  if (!layoutInfo && !keepContainer && blocks.length === 1 && blocks[0].t === "para" && !blocks[0].tag) {
     // Transparent wrapper with a single anonymous paragraph: keep it flat.
     return blocks;
   }
-  if (!keepContainer && (tag === "div" || tag === "span") && blocks.length === 1 && blocks[0].t === "para") {
+  if (!layoutInfo && !keepContainer && (tag === "div" || tag === "span") && blocks.length === 1 && blocks[0].t === "para") {
     return blocks;
   }
   ctx.stats.blocks++;
-  return [decorate({ t: "container", tag, blocks, ...ids, style: containerStyle }, ctx)];
+  return [decorate({ t: "container", tag, blocks, ...ids, style: containerStyle, ...(layoutInfo ? { layout: layoutInfo } : {}) }, ctx)];
 }
 
 function decorate(node: any, ctx: Ctx): any {

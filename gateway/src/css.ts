@@ -26,6 +26,13 @@ export interface ComputedStyle {
   maxWidth: number | null;
   marginLeftAuto: boolean;
   marginRightAuto: boolean;
+  displayKind: string;
+  flexDir: "row" | "column";
+  flexWrap: boolean;
+  gridCols: number | null;
+  gap: number;
+  widthPct: number | null;
+  widthPx: number | null;
 }
 
 export const ROOT_STYLE: ComputedStyle = {
@@ -33,6 +40,8 @@ export const ROOT_STYLE: ComputedStyle = {
   underline: false, strike: false, align: "left", font: "sans",
   transform: "", displayNone: false, pad: [0, 0, 0, 0],
   maxWidth: null, marginLeftAuto: false, marginRightAuto: false,
+  displayKind: "", flexDir: "row", flexWrap: false, gridCols: null,
+  gap: 0, widthPct: null, widthPx: null,
 };
 
 const NAMED: Record<string, string> = {
@@ -125,6 +134,8 @@ const KEEP = new Set([
   "font-family", "text-transform", "padding", "padding-top", "padding-right",
   "padding-bottom", "padding-left", "opacity",
   "font", "max-width", "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+  "flex-direction", "flex-wrap", "grid-template-columns", "gap", "column-gap", "row-gap",
+  "width", "max-height", "flex", "flex-basis", "justify-content", "align-items",
 ]);
 const SHORTHAND_PAD = ["padding-top", "padding-right", "padding-bottom", "padding-left"];
 const SHORTHAND_MARGIN = ["margin-top", "margin-right", "margin-bottom", "margin-left"];
@@ -146,6 +157,69 @@ function splitTopLevel(text: string, sep: string): string[] {
   }
   out.push(cur);
   return out;
+}
+
+function parseGridCols(value: string): number | null {
+  const v = value.trim().toLowerCase();
+  if (!v || v === "none" || v.includes("subgrid")) return null;
+  const rep = v.match(/repeat\(\s*(\d+)\s*,/);
+  if (rep) {
+    const n = parseInt(rep[1], 10);
+    return Number.isFinite(n) ? Math.max(1, Math.min(8, n)) : null;
+  }
+  if (v.includes("auto-fit") || v.includes("auto-fill")) {
+    // Estimate from the minmax minimum width against a desktop-ish viewport.
+    const mm = v.match(/minmax\(\s*([\d.]+)(px|rem|em)/);
+    if (mm) {
+      const min = parseFloat(mm[1]) * (mm[2] === "px" ? 1 : 16);
+      return Math.max(1, Math.min(6, Math.floor(1024 / Math.max(120, min))));
+    }
+    return null;
+  }
+  const parts = splitTopLevel(v.replace(/\([^)]*\)/g, "1fr"), " ").filter((x) => x.trim());
+  const n = parts.length;
+  return n > 0 ? Math.max(1, Math.min(8, n)) : null;
+}
+
+function parseGridSpan(value: string, base: number): number | null {
+  const v = value.trim().toLowerCase();
+  if (v.endsWith("%")) {
+    const n = parseFloat(v);
+    return Number.isFinite(n) && n > 0 && n <= 100 ? n : null;
+  }
+  const calc = v.match(/^calc\(\s*100%\s*\/\s*([\d.]+)\s*\)$/);
+  if (calc) {
+    const d = parseFloat(calc[1]);
+    return Number.isFinite(d) && d > 0 ? 100 / d : null;
+  }
+  return null;
+}
+
+function mediaMatchesDesktop(prelude: string, width = 1024): boolean {
+  const raw = prelude.replace(/^@media\b/i, "").trim().toLowerCase();
+  if (!raw) return true;
+  return raw.split(",").some((partRaw) => {
+    const part = partRaw.trim();
+    if (!part) return true;
+    if (/\bprint\b/.test(part)) return false;
+    // Interaction/preference features are skipped: the Roblox viewport behaves like a desktop screen.
+    if (/(prefers-|hover\s*:|pointer\s*:|any-pointer|forced-colors|inverted-colors|color-gamut|monochrome|dynamic-range)/.test(part)) return false;
+    if (/\bnot\b/.test(part)) return false;
+    let ok = true;
+    const minRe = /min-width\s*:\s*([\d.]+)(px|em|rem)?/g;
+    let m: RegExpExecArray | null;
+    while ((m = minRe.exec(part))) {
+      const px = parseFloat(m[1]) * (m[2] === "em" || m[2] === "rem" ? 16 : 1);
+      if (width < px) ok = false;
+    }
+    const maxRe = /max-width\s*:\s*([\d.]+)(px|em|rem)?/g;
+    while ((m = maxRe.exec(part))) {
+      const px = parseFloat(m[1]) * (m[2] === "em" || m[2] === "rem" ? 16 : 1);
+      if (width > px) ok = false;
+    }
+    if (part.includes("portrait") && !part.includes("landscape")) ok = false;
+    return ok;
+  });
 }
 
 function parseDecls(block: string): Decl[] {
@@ -238,11 +312,11 @@ export class CssEngine {
 
   constructor(cssTexts: string[]) {
     let order = 0;
-    for (const text of [UA_CSS, ...cssTexts]) {
-      if (!text) continue;
-      const css = stripComments(text);
+    const MAX_RULES = 6000;
+    const parseSheet = (sheet: string) => {
+      const css = stripComments(sheet);
       let i = 0;
-      while (i < css.length && order < 3000) {
+      while (i < css.length && order < MAX_RULES) {
         while (i < css.length && /\s/.test(css[i])) i++;
         if (i >= css.length) break;
         // Read prelude up to '{' or ';'
@@ -271,10 +345,11 @@ export class CssEngine {
         i = j + 1;
         if (!prelude) continue;
         if (prelude.startsWith("@")) {
-          // @media / @supports blocks are skipped; @layer blocks contain rules we can parse.
-          if (prelude.startsWith("@layer") && inner.includes("{")) {
-            const nested = new CssEngine([inner]);
-            for (const r of nested.rawRules()) this.addRule(r.selector, r.decls, order++);
+          const low = prelude.toLowerCase();
+          if (low.startsWith("@media")) {
+            if (mediaMatchesDesktop(prelude) && inner.includes("{")) parseSheet(inner);
+          } else if (low.startsWith("@layer") || low.startsWith("@supports")) {
+            if (inner.includes("{")) parseSheet(inner);
           }
           continue;
         }
@@ -287,9 +362,12 @@ export class CssEngine {
         for (const sel of splitTopLevel(prelude, ",")) {
           const s = sel.trim();
           if (s) this.addRule(s, usable, order++);
-          if (order >= 3000) break;
+          if (order >= MAX_RULES) break;
         }
       }
+    };
+    for (const text of [UA_CSS, ...cssTexts]) {
+      if (text) parseSheet(text);
     }
     this.rules.sort((a, b) => (a.spec - b.spec) || (a.order - b.order));
     this.ruleCount = this.rules.length;
@@ -319,6 +397,8 @@ export class CssEngine {
     this.rules.push({ fn, decls, spec, order, rawSelector: selector });
   }
 
+  resetCache(): void { this.cache.clear(); }
+
   resolveVars(value: string, depth = 0): string {
     if (!value.includes("var(") || depth > 4) return value;
     return value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^)]+))?\)/g, (_m, name, fallback) => {
@@ -333,7 +413,11 @@ export class CssEngine {
     let parent = el.parent;
     while (parent && (parent as any).type !== "tag") parent = (parent as any).parent;
     const base: ComputedStyle = parent ? this.compute(parent as Element) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
-    const style: ComputedStyle = { ...base, pad: [...base.pad] as [number, number, number, number], maxWidth: null, marginLeftAuto: false, marginRightAuto: false };
+    const style: ComputedStyle = {
+      ...base, pad: [0, 0, 0, 0] as [number, number, number, number],
+      maxWidth: null, marginLeftAuto: false, marginRightAuto: false,
+      displayKind: "", flexDir: "row", flexWrap: false, gridCols: null, gap: 0, widthPct: null, widthPx: null,
+    };
     const applyDecls = (decls: Decl[]) => {
       for (const d0 of decls) {
         if (d0.prop.startsWith("--")) continue;
@@ -371,8 +455,36 @@ export class CssEngine {
           else if (lv === "right" || lv === "end") style.align = "right";
           else if (lv === "left" || lv === "start" || lv === "justify") style.align = "left";
         } else if (prop === "display") {
-          if (value.trim().toLowerCase() === "none") style.displayNone = true;
-          else if (style.displayNone) style.displayNone = false;
+          const lv = value.trim().toLowerCase();
+          if (lv === "none") style.displayNone = true;
+          else {
+            if (style.displayNone) style.displayNone = false;
+            if (lv === "flex" || lv === "inline-flex") style.displayKind = "flex";
+            else if (lv === "grid" || lv === "inline-grid") style.displayKind = "grid";
+            else style.displayKind = lv.split(/\s+/)[0] || "";
+          }
+        } else if (prop === "flex-direction") {
+          const lv = value.trim().toLowerCase();
+          style.flexDir = lv.startsWith("column") ? "column" : "row";
+        } else if (prop === "flex-wrap") {
+          style.flexWrap = value.trim().toLowerCase().includes("wrap");
+        } else if (prop === "grid-template-columns") {
+          style.gridCols = parseGridCols(value);
+        } else if (prop === "gap" || prop === "column-gap" || prop === "row-gap") {
+          const n = parseLength(value.trim().split(/\s+/)[0], base.fontSize);
+          if (n !== null) style.gap = Math.max(0, Math.min(80, Math.round(n)));
+        } else if (prop === "width" || prop === "flex-basis" || prop === "flex") {
+          const pct = parseGridSpan(value, base.fontSize);
+          if (pct !== null) style.widthPct = Math.round(pct * 10) / 10;
+          else if (prop === "flex") {
+            const m = value.match(/([\d.]+)%/);
+            if (m) style.widthPct = Math.round(parseFloat(m[1]) * 10) / 10;
+          } else {
+            if (!value.includes("%") && !value.includes("auto") && !value.includes("calc")) {
+              const n = parseLength(value, base.fontSize);
+              if (n !== null && n > 0) style.widthPx = Math.round(n);
+            }
+          }
         } else if (prop === "visibility") {
           const lv = value.trim().toLowerCase();
           if (lv === "hidden" || lv === "collapse") style.displayNone = true;

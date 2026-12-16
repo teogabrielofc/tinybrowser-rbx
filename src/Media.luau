@@ -466,11 +466,13 @@ end
 
 -- Image block ----------------------------------------------------------------
 local function imageDisplaySize(avail, node, w, h)
+	local maxW = avail
+	if node.mw and node.mw > 0 then maxW = math.min(avail, node.mw) end
 	local dispW
 	if node.w and node.h and node.w <= 120 and node.h <= 120 then
 		dispW = node.w
 	else
-		dispW = math.min(avail, node.w or avail)
+		dispW = math.min(maxW, node.w or maxW)
 	end
 	local dispH = dispW * (h / math.max(w, 1))
 	if dispH > 460 then

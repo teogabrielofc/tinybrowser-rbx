@@ -752,12 +752,29 @@ local function renderBlock(el, parent, rc, parentStyle, width, order)
 		if el.contentReplaced or el.jsCreated then
 			return renderGeneric(el, parent, rc, parentStyle, width, order)
 		end
+		local pt, pr, pb, pl = padOf(block)
+		if block and block.pill and ownBg then
+			local pillW = math.clamp(tonumber(block.pillW) or 160, 40, width)
+			if pt == 0 and pb == 0 and (pl > 0 or pr > 0) then pt, pb = 4, 4 end
+			local card = Theme.new("Frame", { Size = UDim2.new(0, pillW, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = ownBg, BorderSizePixel = 0, LayoutOrder = order }, {})
+			card.Parent = parent
+			Theme.corner(card, 10)
+			if pl > 0 or pr > 0 or pt > 0 or pb > 0 then Theme.padding(card, { pt, pr, pb, pl }) end
+			Theme.list(card, { dir = Enum.FillDirection.Vertical, padding = 0 })
+			local innerW = math.max(30, pillW - pl - pr)
+			local idxP = 0
+			for _, child in ipairs(el.children or {}) do
+				if not child.isText then idxP += 1; renderBlock(child, card, rc, style, innerW, idxP) end
+			end
+			if idxP == 0 then card:Destroy(); return nil end
+			return card
+		end
 		local wrapper = makeWrapper(order)
 		wrapper.Parent = parent
 		if el.id then rc.anchors[el.id] = wrapper end
-		local pt, pr, pb, pl = padOf(block)
 		if ownBg then
-			if pt == 0 and pr == 0 and pb == 0 and pl == 0 then pt, pr, pb, pl = 14, 16, 14, 16 end
+			if pt == 0 and pr == 0 and pb == 0 and pl == 0 then pt, pr, pb, pl = 14, 16, 14, 16
+			elseif pt == 0 and pb == 0 and (pl > 0 or pr > 0) then pt, pb = 8, 8 end
 			wrapper.BackgroundColor3 = ownBg; wrapper.BackgroundTransparency = 0
 			Theme.corner(wrapper, 12)
 			Theme.stroke(wrapper, Theme.mix(ownBg, Color3.fromRGB(148, 163, 184), 0.45), 1, 0.55)
@@ -765,8 +782,50 @@ local function renderBlock(el, parent, rc, parentStyle, width, order)
 			-- padding without background still indents
 		end
 		if pt > 0 or pr > 0 or pb > 0 or pl > 0 then Theme.padding(wrapper, { pt, pr, pb, pl }) end
-		Theme.list(wrapper, { dir = Enum.FillDirection.Vertical, padding = (ownBg and 8) or 8 })
 		local innerW = math.max(80, width - pl - pr)
+		local layout = block and block.layout
+		if layout and type(layout) == "table" and (tonumber(layout.cols) or 0) >= 2 then
+			local cols = math.clamp(tonumber(layout.cols) or 2, 2, 6)
+			local gap = math.clamp(tonumber(layout.gap) or 0, 0, 32)
+			if layout.auto then
+				local fit = math.max(1, math.floor((innerW + gap) / (160 + gap)))
+				cols = math.max(1, math.min(cols, fit))
+				if cols < 2 then
+					Theme.list(wrapper, { dir = Enum.FillDirection.Vertical, padding = gap })
+					local idxA = 0
+					for _, child in ipairs(el.children or {}) do
+						if not child.isText then idxA += 1; renderBlock(child, wrapper, rc, style, innerW, idxA) end
+					end
+					return wrapper
+				end
+			end
+			Theme.list(wrapper, { dir = Enum.FillDirection.Vertical, padding = gap })
+			local cellW = math.max(70, math.floor((innerW - gap * (cols - 1)) / cols))
+			local kids = {}
+			for _, child in ipairs(el.children or {}) do
+				if not child.isText then table.insert(kids, child) end
+			end
+			local idx = 0
+			local rowIdx = 0
+			for start = 1, #kids, cols do
+				rowIdx += 1
+				local row = Theme.new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = rowIdx }, {})
+				row.Parent = wrapper
+				Theme.list(row, { dir = Enum.FillDirection.Horizontal, padding = gap })
+				for c = 0, cols - 1 do
+					local child = kids[start + c]
+					if child then
+						idx += 1
+						local cell = Theme.new("Frame", { Size = UDim2.new(0, cellW, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = c + 1 }, {})
+						cell.Parent = row
+						renderBlock(child, cell, rc, style, cellW, idx)
+					end
+				end
+			end
+			if idx == 0 then wrapper:Destroy(); return nil end
+			return wrapper
+		end
+		Theme.list(wrapper, { dir = Enum.FillDirection.Vertical, padding = (ownBg and 8) or 8 })
 		local idx = 0
 		for _, child in ipairs(el.children or {}) do
 			if not child.isText then
