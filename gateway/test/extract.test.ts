@@ -255,6 +255,38 @@ describe("extractPage", () => {
     expect(engine.ruleCount).toBeGreaterThan(0);
   });
 
+  test("nav inside semantic main is kept, background is not inherited, lazy images fall back to srcset", () => {
+    const html = `<html><head><style>
+      body { background: #112233; color: #eeeeee; }
+      .card { background: #202127; padding: 12px; }
+    </style></head><body>
+      <nav class="site-nav"><a href="/outside">Outside menu</a></nav>
+      <main>
+        <h1>Portal</h1>
+        <p>This portal page has enough readable text inside the main element to be selected as the content root, with several words to pass the minimum content length threshold used by the extractor for semantic roots.</p>
+        <nav class="language-list"><a href="/en">English</a><a href="/pt">Português</a></nav>
+        <div class="card"><p>Inside card paragraph.</p></div>
+        <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/real.jpg" alt="Lazy photo">
+        <img srcset="/small.jpg 300w, /large.jpg 900w" alt="Srcset photo">
+      </main>
+    </body></html>`;
+    const out = extractPage(html, "https://portal.test/", { includeScripts: false });
+    const json = JSON.stringify(out.page.nodes);
+    expect(json).toContain("English");
+    expect(json).toContain("Português");
+    expect(json).not.toContain("Outside menu");
+    const all: any[] = [];
+    const walk = (arr: any[]) => { for (const n of arr || []) { if (!n) continue; all.push(n); if (n.blocks) walk(n.blocks); if (n.items) for (const it of n.items) if (it && it.children) walk(it.children); } };
+    walk(out.page.nodes);
+    const card = all.find((n) => n.cls === "card");
+    expect(card?.style?.bg).toBe("#202127");
+    const insideP = all.find((n) => n.t === "para" && (n.runs || []).some((r: any) => (r.text || "").includes("Inside card")));
+    expect(insideP?.style?.bg).toBeUndefined();
+    const imgs = all.filter((n) => n.t === "image");
+    expect(imgs.some((i) => i.src === "https://portal.test/real.jpg")).toBe(true);
+    expect(imgs.some((i) => i.src === "https://portal.test/large.jpg")).toBe(true);
+  });
+
   test("layout tables fall through to container flow (Hacker News style)", () => {
     const html = '<table id="main"><tr><td><table><tr><td bgcolor="#ff6600"><a href="/">HN</a></td></tr></table></td></tr><tr><td><table class="itemlist"><tr><td>1.</td><td><a href="/x">Story</a></td></tr></table></td></tr></table>';
     const out = extractPage(html, "https://news.ycombinator.com/", { includeScripts: false });

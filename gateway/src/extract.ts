@@ -152,9 +152,11 @@ interface Ctx {
   byId: Map<string, Element>;
   truncated: boolean;
   mediawiki: boolean;
+  contentRoot: Element | null;
+  contentRootSemantic: boolean;
 }
 
-const MAX_RUNS = 14000;
+const MAX_RUNS = 18000;
 const MAX_CHARS = 140000;
 const MAX_IMAGES = 28;
 
@@ -180,7 +182,7 @@ export function collectStylesheets(dom: AnyNode, pageUrl: string): string[] {
       if (url) out.push(url);
     }
   });
-  return Array.from(new Set(out)).slice(0, 12);
+  return Array.from(new Set(out)).slice(0, 16);
 }
 
 export function extractPage(html: string, pageUrl: string, opts: ExtractOptions = {}) {
@@ -219,9 +221,9 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
     isBlocked: opts.isBlocked || (() => false),
     scripts: [], warnings: [], blockedSubs: 0, blockedHosts: new Set(),
     stats: { blocks: 0, runs: 0, chars: 0, images: 0, links: 0, scripts: 0, externalScripts: 0, nodes: 0 },
-    maxBlocks: opts.maxBlocks ?? 1100, maxRuns: MAX_RUNS, maxChars: MAX_CHARS,
+    maxBlocks: opts.maxBlocks ?? 1800, maxRuns: MAX_RUNS, maxChars: MAX_CHARS,
     formStack: [], formCounter: 0, labels: new Map(), labelForCheck: new Set(), byId: new Map(), truncated: false,
-    mediawiki: false,
+    mediawiki: false, contentRoot: null, contentRootSemantic: false,
   };
 
   walkElements(dom, (el) => {
@@ -304,7 +306,12 @@ export function extractFromDom(dom: AnyNode, pageUrl: string, opts: ExtractOptio
   const wikiLead: any[] = [];
   if (!ctx.mediawiki) {
     const picked = pickContentRoot(dom, bodyEl);
-    if (picked) flowRoot = picked;
+    if (picked) {
+      flowRoot = picked;
+      ctx.contentRoot = picked;
+      const pt = picked.name.toLowerCase();
+      ctx.contentRootSemantic = pt === "main" || pt === "article" || (attr(picked, "role") || "").toLowerCase() === "main";
+    }
   }
   if (ctx.mediawiki) {
     const mwBody = ctx.byId.get("bodyContent");
@@ -386,6 +393,32 @@ function isChromeToken(el: Element): boolean {
     if (!tok) continue;
     if (tok === "sr-only" || tok === "a11y-menu" || tok === "article-footer" || tok.includes("breadcrumb") || tok.includes("feedback-widget")) return true;
     if (tok.startsWith("skip-")) return true;
+    if (/^(navbar|nav-bar|topbar|top-bar|masthead|site-header|siteheader|site-footer|sitefooter|footer-links|footer-nav|main-nav|primary-nav|mobile-nav|menu-bar|menubar|accessibility|accessibility-block|a11y-nav)$/.test(tok)) return true;
+    if (/^(cookie|cookies|cookie-banner|cookie-consent|cookie-notice|consent-banner|consent|cmp|gdpr|onetrust-consent-sdk)$/.test(tok) || tok.startsWith("cookie-") || tok.startsWith("consent-")) return true;
+    if (/^(advert|advertisement|advertisements|ads|adsbygoogle|ad-slot|ad-container|ad-wrapper|ad-banner|publicidade|publicity|sponsored|sponsor)$/.test(tok) || tok.startsWith("ads-") || tok.startsWith("advert-")) return true;
+    if (/(^|-)ad($|-)/.test(tok) || /countdown-bar|ad-container|ad-wrapper|ad-banner/.test(tok)) return true;
+    if (tok.includes("cookie") && /(banner|consent|notice|modal|popup)/.test(tok)) return true;
+    if (/^(share-buttons|share-tools|share-bar|social-share|social-links|social-icons|social-bar)$/.test(tok)) return true;
+    if (/^(comments|comment-list|comment-section|disqus_thread|respond)$/.test(tok)) return true;
+  }
+  return false;
+}
+
+function isInsideAncestor(el: AnyNode, root: Element | null): boolean {
+  if (!root) return false;
+  let p: any = el;
+  while (p) {
+    if (p === root) return true;
+    p = p.parent;
+  }
+  return false;
+}
+
+function skipTagChrome(tag: string, el: Element, ctx: Ctx): boolean {
+  if (tag === "aside") return true;
+  if (SKIP_CHROME_TAGS.has(tag)) {
+    if (tag === "nav" && ctx.contentRootSemantic && ctx.contentRoot && isInsideAncestor(el, ctx.contentRoot)) return false;
+    return true;
   }
   return false;
 }
@@ -475,8 +508,11 @@ function pickContentRoot(dom: AnyNode, bodyEl: Element | null): Element | null {
   let bestScore = 0;
   for (const c of cands.slice(0, 80)) {
     const len = textLenOf(c.el);
-    if (len < 180) continue;
-    if (len / Math.max(1, bodyLen) < 0.18) continue;
+    const frac = len / Math.max(1, bodyLen);
+    if (c.semantic) {
+      if (len < 120) continue;
+      if (frac < 0.18 && !(len >= 500 && frac >= 0.07)) continue;
+    } else if (len < 160 || frac < 0.18) continue;
     const score = len * (c.semantic ? 1.55 : 1);
     if (score > bestScore) { bestScore = score; best = c.el; }
   }
@@ -831,7 +867,7 @@ function emitInline(node: AnyNode, ctx: Ctx, info: { cs: ComputedStyle; href?: s
   if (ctx.stats.nodes++ > 60000) { ctx.truncated = true; return; }
   const tag = node.name.toLowerCase();
   if (SKIP_TAGS.has(tag)) return;
-  if (tag === "aside" || SKIP_CHROME_TAGS.has(tag)) return;
+  if (skipTagChrome(tag, node, ctx)) return;
   if (isHidden(node)) return;
   if (isChromeToken(node)) return;
   const cs = ctx.engine.compute(node);
@@ -977,16 +1013,40 @@ function nodeIds(el: Element): { id?: string; cls?: string } {
   return out;
 }
 
+function bestFromSrcset(srcset: string): string {
+  let best = "", bestScore = -1;
+  for (const part of srcset.split(",")) {
+    const bits = part.trim().split(/\s+/).filter(Boolean);
+    if (!bits.length) continue;
+    const url = bits[0];
+    if (!url || /^(data:|blob:|javascript:|about:)/i.test(url)) continue;
+    let score = 1;
+    const d = bits[1] || "";
+    if (d.endsWith("w")) score = parseFloat(d) || 0;
+    else if (d.endsWith("x")) score = (parseFloat(d) || 1) * 1000;
+    else score = url.length;
+    if (score > bestScore) { bestScore = score; best = url; }
+  }
+  return best;
+}
+
 function makeImage(el: Element, ctx: Ctx, href?: string): any | null {
   if (ctx.stats.images >= MAX_IMAGES) { ctx.truncated = true; return null; }
   if (isHidden(el)) return null;
-  let src = (attr(el, "src") || attr(el, "data-src") || attr(el, "data-original") || attr(el, "data-lazy-src") || attr(el, "data-url") || "").trim();
-  if (!src) {
-    const srcset = attr(el, "srcset") || attr(el, "data-srcset") || "";
-    const first = srcset.split(",")[0]?.trim().split(/\s+/)[0];
-    if (first) src = first;
+  const rawCands = [
+    attr(el, "src"), attr(el, "data-src"), attr(el, "data-original"), attr(el, "data-lazy-src"),
+    attr(el, "data-url"), attr(el, "data-lazy"), attr(el, "data-echo"), attr(el, "data-img"),
+  ];
+  let src = "";
+  for (const c of rawCands) {
+    const v = (c || "").trim();
+    if (!v) continue;
+    if (/^(data:|blob:|javascript:|about:)/i.test(v)) continue;
+    src = v;
+    break;
   }
-  if (!src || /^(data:|blob:|javascript:|about:)/i.test(src)) return null;
+  if (!src) src = bestFromSrcset(attr(el, "srcset") || attr(el, "data-srcset") || "");
+  if (!src) return null;
   if (src.startsWith("//")) src = "https:" + src;
   const resolved = resolveUrl(src, ctx.baseUrl);
   if (!resolved) return null;
@@ -1136,7 +1196,7 @@ function convertElement(el: Element, parentCs: ComputedStyle, ctx: Ctx): any[] {
   if (SKIP_TAGS.has(tag)) return [];
   if (isHidden(el)) return [];
   const role = (attr(el, "role") || "").toLowerCase();
-  if (SKIP_ROLES.has(role) || SKIP_CHROME_TAGS.has(tag) || tag === "aside") return [];
+  if (SKIP_ROLES.has(role) || skipTagChrome(tag, el, ctx)) return [];
   if (tag === "header" && !findFirst(el, "h1") && !findFirst(el, "h2")) return [];
   if (isChromeToken(el)) return [];
 

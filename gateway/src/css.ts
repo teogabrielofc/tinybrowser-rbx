@@ -414,7 +414,7 @@ export class CssEngine {
     while (parent && (parent as any).type !== "tag") parent = (parent as any).parent;
     const base: ComputedStyle = parent ? this.compute(parent as Element) : { ...ROOT_STYLE, pad: [0, 0, 0, 0] };
     const style: ComputedStyle = {
-      ...base, pad: [0, 0, 0, 0] as [number, number, number, number],
+      ...base, bg: null, pad: [0, 0, 0, 0] as [number, number, number, number],
       maxWidth: null, marginLeftAuto: false, marginRightAuto: false,
       displayKind: "", flexDir: "row", flexWrap: false, gridCols: null, gap: 0, widthPct: null, widthPx: null,
     };
@@ -614,7 +614,7 @@ export function detectFont(value: string): FontKind {
 export function styleToJson(cs: ComputedStyle, parentCs?: ComputedStyle, opts: { includePad?: boolean } = {}): Record<string, any> {
   const out: Record<string, any> = {};
   if (cs.color !== (parentCs?.color ?? ROOT_STYLE.color)) out.fg = cs.color;
-  if (cs.bg !== (parentCs?.bg ?? null)) out.bg = cs.bg;
+  if (cs.bg && cs.bg !== (parentCs?.bg ?? null)) out.bg = cs.bg;
   if (cs.fontSize !== (parentCs?.fontSize ?? ROOT_STYLE.fontSize)) out.fs = Math.round(cs.fontSize * 10) / 10;
   if (cs.bold !== (parentCs?.bold ?? false)) out.bold = cs.bold || undefined;
   if (cs.italic !== (parentCs?.italic ?? false)) out.italic = cs.italic || undefined;

@@ -1,7 +1,7 @@
 // Safe fetching + HTML-to-tree pipeline.
 
 import { parseDocument } from "htmlparser2";
-import type { AnyNode } from "domhandler";
+import { isTag, isText, type AnyNode, type Element } from "domhandler";
 import { safeUrl, resolveUrl, hostOf, isHttpUrl } from "./url";
 import { collectStylesheets, extractFromDom, extractPage } from "./extract";
 import type { OisdList } from "./oisd";
@@ -195,6 +195,112 @@ function syntheticResult(html: string, pageUrl: string, displayUrl: string, deps
   };
 }
 
+function treeTextLen(nodes: any[]): number {
+  let len = 0;
+  const runs = (rs: any[] | undefined) => { for (const r of rs || []) len += (r?.text || "").length; };
+  const visit = (arr: any) => {
+    if (!Array.isArray(arr)) return;
+    for (const n of arr) {
+      if (!n || typeof n !== "object") continue;
+      if (Array.isArray(n.runs)) runs(n.runs);
+      if (Array.isArray(n.items)) for (const it of n.items) { if (!it) continue; runs(it.runs); if (Array.isArray(it.children)) visit(it.children); }
+      if (Array.isArray(n.rows)) for (const row of n.rows) if (row && Array.isArray(row.cells)) for (const c of row.cells) runs(c?.runs);
+      if (Array.isArray(n.left)) visit(n.left);
+      if (Array.isArray(n.right)) visit(n.right);
+      if (Array.isArray(n.blocks)) visit(n.blocks);
+    }
+  };
+  visit(nodes);
+  return len;
+}
+
+function rawTextNode(node: AnyNode): string {
+  if (isText(node)) return node.data || "";
+  if (!isTag(node)) return "";
+  const tag = node.name.toLowerCase();
+  if (tag === "script" || tag === "style" || tag === "template") return "";
+  let out = "";
+  for (const c of node.children || []) out += rawTextNode(c);
+  return out;
+}
+
+function collectFallbackLinks(dom: AnyNode, baseUrl: string): { text: string; href: string }[] {
+  const out: { text: string; href: string }[] = [];
+  const seen = new Set<string>();
+  const visit = (n: AnyNode) => {
+    if (isTag(n)) {
+      const tag = n.name.toLowerCase();
+      if (tag === "script" || tag === "style" || tag === "template" || tag === "svg") return;
+      if (tag === "a") {
+        const rawHref = ((n.attribs && n.attribs.href) || "").trim();
+        let text = rawTextNode(n).replace(/\s+/g, " ").trim().slice(0, 120);
+        if (rawHref && text.length >= 2 && !/^(skip|pular|ir para o conte|voltar ao topo)/i.test(text)) {
+          if (!/^(javascript:|mailto:|tel:|#)/i.test(rawHref)) {
+            let href = rawHref.startsWith("//") ? "https:" + rawHref : rawHref;
+            const resolved = resolveUrl(href, baseUrl);
+            if (resolved && !seen.has(resolved)) {
+              seen.add(resolved);
+              out.push({ text, href: resolved });
+            }
+          }
+        }
+      }
+    }
+    for (const c of (n as any).children || []) visit(c);
+  };
+  visit(dom);
+  return out.slice(0, 28);
+}
+
+function findNoscriptText(dom: AnyNode): string {
+  let out = "";
+  const visit = (n: AnyNode) => {
+    if (isTag(n)) {
+      if (n.name.toLowerCase() === "noscript") {
+        const txt = rawTextNode(n).replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim();
+        if (txt.length > 30) out += (out ? "\n\n" : "") + txt.slice(0, 2500);
+        return;
+      }
+    }
+    for (const c of (n as any).children || []) visit(c);
+  };
+  visit(dom);
+  return out;
+}
+
+function searchQueryFromUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\.|^m\./, "").toLowerCase();
+    const known = /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|yandex\.[a-z]+|baidu\.com|search\.brave\.com|brave\.com|ecosia\.org|startpage\.com|qwant\.com|mojeek\.com|ask\.com|aol\.com|search\.marginalia\.nu|marginalia\.nu)$/;
+    if (!known.test(host) && !/\/search\b/i.test(u.pathname)) return null;
+    for (const k of ["q", "query", "p", "text", "wd", "search_query"]) {
+      const v = u.searchParams.get(k);
+      if (v && v.trim().length >= 2) return v.trim().slice(0, 200);
+    }
+  } catch {}
+  return null;
+}
+
+function buildJsFallback(dom: AnyNode, finalUrl: string, parsed: any): { blocks: any[]; linkCount: number } {
+  const title = parsed.title || hostOf(finalUrl) || "Pagina";
+  const links = collectFallbackLinks(dom, finalUrl);
+  const noscript = findNoscriptText(dom);
+  const blocks: any[] = [{ t: "heading", level: 1, tag: "h1", runs: [{ text: title }], style: { fs: 28, bold: true } }];
+  if (parsed.description) blocks.push({ t: "para", tag: "p", runs: [{ text: parsed.description }] });
+  if (noscript) {
+    for (const part of noscript.split(/\n{2,}/)) {
+      const tx = part.trim();
+      if (tx) blocks.push({ t: "para", tag: "p", runs: [{ text: tx.slice(0, 1500) }] });
+    }
+  }
+  blocks.push({ t: "note", tone: "muted", text: "Esta pagina depende de JavaScript ou bloqueou a leitura automatica." + (links.length ? " Mostrando os links encontrados no HTML original:" : "") });
+  if (links.length) {
+    blocks.push({ t: "list", ordered: false, start: 1, tag: "ul", items: links.map((l) => ({ runs: [{ text: l.text, href: l.href }] })) });
+  }
+  return { blocks, linkCount: links.length };
+}
+
 export async function renderUrl(rawUrl: string, deps: Deps) {
   const t0 = Date.now();
   let res: FetchedResource;
@@ -230,6 +336,29 @@ export async function renderUrl(rawUrl: string, deps: Deps) {
       }
     }));
     const parsed = extractFromDom(dom, finalUrl, { includeScripts: deps.includeScripts !== false, isBlocked: (u) => deps.oisd.isBlockedUrl(u), linkedCss });
+    let fallbackKind = "";
+    if (treeTextLen(parsed.page.nodes) < 100) {
+      const q = searchQueryFromUrl(finalUrl);
+      if (q) {
+        try {
+          const mod: any = await import("./search");
+          const sr: any = await mod.renderSearch(q, deps);
+          if (sr && sr.ok) {
+            sr.url = finalUrl;
+            sr.requestedUrl = rawUrl;
+            sr.meta = { ...sr.meta, bytes: bytes.byteLength, ms: Date.now() - t0, originalTitle: parsed.title, searchFallback: true };
+            return sr;
+          }
+        } catch {}
+      }
+      const fb = buildJsFallback(dom, finalUrl, parsed);
+      if (fb.linkCount || treeTextLen(parsed.page.nodes) < 60) {
+        parsed.page.nodes = fb.blocks;
+        parsed.meta.blocks = fb.blocks.length;
+        parsed.meta.chars = treeTextLen(fb.blocks);
+        fallbackKind = "js";
+      }
+    }
     return {
       ok: true as const,
       requestedUrl: rawUrl,
@@ -245,12 +374,14 @@ export async function renderUrl(rawUrl: string, deps: Deps) {
       scripts: parsed.scripts,
       meta: {
         ...parsed.meta,
+        blocks: parsed.meta.blocks,
         bytes: bytes.byteLength,
         ms: Date.now() - t0,
         truncated: truncated || parsed.meta.truncated,
         cssSheets: linkedCss.size,
         blockedSubresources: parsed.meta.blockedSubresources + extraBlocked,
         blockedHosts: Array.from(new Set([...parsed.meta.blockedHosts, ...blockedHosts])).slice(0, 12),
+        ...(fallbackKind ? { jsFallback: true } : {}),
       },
       oisd: oisdBrief(deps.oisd),
     };
